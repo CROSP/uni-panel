@@ -34,6 +34,7 @@ use executors::{
     env::{ExecutionEnv, RepoContext},
     executors::{CancellationToken, ExecutorExitResult, ExecutorExitSignal},
     logs::{NormalizedEntryType, utils::patch::extract_normalized_entry_from_patch},
+    loop_mode::{self, LoopMode},
 };
 use futures::{FutureExt, TryStreamExt, stream::select};
 use git::GitService;
@@ -616,6 +617,7 @@ impl LocalContainerService {
                         .and_then(|action| action.next_action())
                         .is_some();
                     let mut started_queued_follow_up = false;
+                    let mut started_loop_iteration = false;
 
                     // Only execute queued messages if the execution succeeded
                     // If it failed or was killed, just clear the queue and finalize
@@ -667,6 +669,15 @@ impl LocalContainerService {
                             );
                             container.finalize_task(&ctx).await;
                         }
+                    } else if should_execute_queued {
+                        match container.try_start_loop_iteration(&ctx).await {
+                            Ok(true) => started_loop_iteration = true,
+                            Ok(false) => container.finalize_task(&ctx).await,
+                            Err(e) => {
+                                tracing::error!("Failed to start loop iteration: {}", e);
+                                container.finalize_task(&ctx).await;
+                            }
+                        }
                     } else {
                         container.finalize_task(&ctx).await;
                     }
@@ -675,7 +686,8 @@ impl LocalContainerService {
                         ctx.execution_process.run_reason,
                         ExecutionProcessRunReason::CodingAgent
                     ) && !has_chained_follow_up
-                        && !started_queued_follow_up;
+                        && !started_queued_follow_up
+                        && !started_loop_iteration;
 
                     if should_mark_turn_unseen
                         && let Err(e) = CodingAgentTurn::mark_unseen_by_execution_process_id(
@@ -1114,6 +1126,104 @@ impl LocalContainerService {
             &ExecutionProcessRunReason::CodingAgent,
         )
         .await
+    }
+
+    /// Run one more iteration of a self-continuing task. Callers reach this only after an
+    /// iteration succeeded and committed, so an iteration that commits nothing ends the loop.
+    /// Returns whether another iteration was started.
+    async fn try_start_loop_iteration(
+        &self,
+        ctx: &ExecutionContext,
+    ) -> Result<bool, ContainerError> {
+        let executor_config = match ctx.execution_process.executor_action()?.typ() {
+            ExecutorActionType::CodingAgentInitialRequest(request) => &request.executor_config,
+            ExecutorActionType::CodingAgentFollowUpRequest(request) => &request.executor_config,
+            _ => return Ok(false),
+        };
+
+        let mode = LoopMode::from_variant(executor_config.variant.as_deref());
+        if !mode.is_enabled() {
+            return Ok(false);
+        }
+
+        let processes =
+            ExecutionProcess::find_by_session_id(&self.db.pool, ctx.session.id, false).await?;
+        let iterations = processes
+            .iter()
+            .filter(|process| matches!(process.run_reason, ExecutionProcessRunReason::CodingAgent))
+            .count() as u32;
+        let max_iterations = loop_mode::max_iterations();
+        if iterations >= max_iterations {
+            tracing::info!(
+                "Loop for session {} stopped at its {} iteration ceiling",
+                ctx.session.id,
+                max_iterations
+            );
+            return Ok(false);
+        }
+
+        // Processes arrive oldest first, so this is the prompt that opened the task.
+        let task_prompt =
+            processes
+                .iter()
+                .find_map(|process| match process.executor_action().ok()?.typ() {
+                    ExecutorActionType::CodingAgentInitialRequest(request) => {
+                        Some(request.prompt.clone())
+                    }
+                    _ => None,
+                });
+
+        let prompt = mode.compose_prompt(task_prompt.as_deref());
+        let working_dir = ctx
+            .session
+            .agent_working_dir
+            .as_ref()
+            .filter(|dir| !dir.is_empty())
+            .cloned();
+        let repos =
+            WorkspaceRepo::find_repos_for_workspace(&self.db.pool, ctx.workspace.id).await?;
+        let cleanup_action = self.cleanup_actions_for_repos(&repos);
+
+        let resume_from = if mode.starts_fresh_session() {
+            None
+        } else {
+            CodingAgentTurn::find_latest_session_info(&self.db.pool, ctx.session.id).await?
+        };
+
+        let action_type = if let Some(info) = resume_from {
+            ExecutorActionType::CodingAgentFollowUpRequest(CodingAgentFollowUpRequest {
+                prompt,
+                session_id: info.session_id,
+                reset_to_message_id: None,
+                executor_config: executor_config.clone(),
+                working_dir,
+            })
+        } else {
+            ExecutorActionType::CodingAgentInitialRequest(CodingAgentInitialRequest {
+                prompt,
+                executor_config: executor_config.clone(),
+                working_dir,
+            })
+        };
+
+        let action = ExecutorAction::new(action_type, cleanup_action.map(Box::new));
+
+        self.start_execution(
+            &ctx.workspace,
+            &ctx.session,
+            &action,
+            &ExecutionProcessRunReason::CodingAgent,
+        )
+        .await?;
+
+        tracing::info!(
+            "Started {:?} loop iteration {}/{} for session {}",
+            mode,
+            iterations + 1,
+            max_iterations,
+            ctx.session.id
+        );
+        Ok(true)
     }
 }
 
