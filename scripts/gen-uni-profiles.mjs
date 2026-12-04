@@ -27,6 +27,7 @@ const profiles = {
       POOL_GRUNT: pool({ model: 'haiku', effort: 'medium', dangerously_skip_permissions: true }),
       // _LOOP keeps one session and leans on auto-compaction; _RALPH starts fresh each tick.
       BUILD_LOOP: claude({ model: 'sonnet', effort: 'high', dangerously_skip_permissions: true }),
+      GRUNT_LOOP: claude({ model: 'haiku', effort: 'medium', dangerously_skip_permissions: true }),
       POOL_BUILD_LOOP: pool({ model: 'sonnet', effort: 'high', dangerously_skip_permissions: true }),
       POOL_BUILD_RALPH: pool({ model: 'sonnet', effort: 'high', dangerously_skip_permissions: true }),
       ROUTER: claude({ claude_code_router: true, dangerously_skip_permissions: true }),

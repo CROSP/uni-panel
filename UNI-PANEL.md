@@ -19,7 +19,20 @@ Verified 2026-12-04: `cargo test -p executors loop_mode` 2 passed / 0 failed;
 `cargo build --bin server` exit 0 on `nightly-2026-08-01`; backend boots on :3001, logs
 `Loaded user profile overrides from profiles.json`, and `GET /api/profiles` serves all 10
 CLAUDE_CODE variants (incl. `BUILD_LOOP`, `POOL_BUILD_LOOP`, `POOL_BUILD_RALPH`) merged over the
-9 built-in executors. End-to-end loop behaviour against a real repo is **not** yet exercised.
+9 built-in executors. `cargo fmt --all`, `pnpm run format` and
+`cargo clippy -p executors -p local-deployment --all-targets -- -D warnings` all clean.
+
+End-to-end, against a throwaway repo holding a three-step `PLAN.md`, run on `GRUNT_LOOP` (haiku)
+with `UNI_LOOP_MAX_ITERATIONS=4`:
+
+```
+Started FollowUp loop iteration 2/4 … 3/4 … 4/4
+Skipping cleanup script — no changes made by coding agent
+```
+
+Three commits, one per iteration, in order; all three boxes ticked; the fourth iteration committed
+nothing and the task finalized. The ceiling was never reached — **the loop stopped because the work
+was done**, which is the whole design.
 
 Disk note: this workspace's `target/` runs ~14G. `reclaim` does not clear cargo targets (it only
 clears `.next`, `.turbo`, `coverage`, `.parcel-cache`), so `cargo clean` is the lever here. Never
