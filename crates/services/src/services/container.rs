@@ -321,7 +321,27 @@ pub trait ContainerService {
             }
             // Process marked as failed
             tracing::info!("Marked orphaned execution process {} as failed", process.id);
+
+            if let Ok(mut ctx) = ExecutionProcess::load_context(&self.db().pool, process.id).await {
+                ctx.execution_process.status = ExecutionProcessStatus::Failed;
+                if let Err(e) = self.resume_loop_after_restart(&ctx).await {
+                    tracing::warn!(
+                        "Failed to resume loop for session {}: {}",
+                        ctx.session.id,
+                        e
+                    );
+                }
+            }
         }
+        Ok(())
+    }
+
+    /// A self-continuing task whose panel died under it gets its next iteration here,
+    /// since no exit monitor was alive to chain one.
+    async fn resume_loop_after_restart(
+        &self,
+        _ctx: &ExecutionContext,
+    ) -> Result<(), ContainerError> {
         Ok(())
     }
 

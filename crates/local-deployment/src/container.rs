@@ -1255,6 +1255,33 @@ fn failure_exit_status() -> std::process::ExitStatus {
 
 #[async_trait]
 impl ContainerService for LocalContainerService {
+    async fn resume_loop_after_restart(
+        &self,
+        ctx: &ExecutionContext,
+    ) -> Result<(), ContainerError> {
+        if !matches!(
+            ctx.execution_process.run_reason,
+            ExecutionProcessRunReason::CodingAgent
+        ) {
+            return Ok(());
+        }
+
+        // Yesterday's unfinished night is worth picking up; last week's is not.
+        let idle_minutes = (Utc::now() - ctx.execution_process.started_at).num_minutes();
+        let resume_within = loop_mode::resume_within_minutes();
+        if idle_minutes > resume_within {
+            return Ok(());
+        }
+
+        if self.try_start_loop_iteration(ctx).await? {
+            tracing::info!(
+                "Resumed the loop for session {} after a restart",
+                ctx.session.id
+            );
+        }
+        Ok(())
+    }
+
     fn msg_stores(&self) -> &Arc<RwLock<HashMap<Uuid, Arc<MsgStore>>>> {
         &self.msg_stores
     }

@@ -13,6 +13,8 @@ pub const DEFAULT_GAP_MINUTES: i64 = 30;
 /// A crash at 2am should not cost the whole night, but a loop that only ever fails
 /// should not keep paying for it either.
 pub const DEFAULT_MAX_RETRIES: u32 = 2;
+/// A day, so a night the panel slept through is resumed but last week's is left alone.
+pub const DEFAULT_RESUME_MINUTES: i64 = 1440;
 
 const FOLLOW_UP_SUFFIX: &str = "_LOOP";
 const RALPH_SUFFIX: &str = "_RALPH";
@@ -183,6 +185,11 @@ impl fmt::Display for LoopStop {
             Self::FailureCeiling(max) => write!(f, "failed more than {max} times in a row"),
         }
     }
+}
+
+/// How stale an interrupted loop may be and still be picked up when the panel restarts.
+pub fn resume_within_minutes() -> i64 {
+    positive("UNI_LOOP_RESUME_MINUTES").unwrap_or(DEFAULT_RESUME_MINUTES)
 }
 
 fn env_number<T: std::str::FromStr>(key: &str) -> Option<T> {

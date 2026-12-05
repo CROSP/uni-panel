@@ -18,6 +18,7 @@ Upstream remote is `upstream`. Keep the fork thin — only the files listed belo
 | D6 | wall-clock + iteration ceilings, loop-by-default switch | done, tests pass |
 | D7 | bulk import of real repos (`scripts/uni-import-repos.mjs`) | done |
 | D8 | retry a crashed iteration instead of ending the run | done, verified end-to-end |
+| D9 | resume an interrupted loop when the panel restarts | done, verified end-to-end |
 
 Verified 2026-12-05: `cargo test -p executors loop_mode` 3 passed / 0 failed;
 `cargo build --bin server` exit 0 on `nightly-2026-08-01`; backend boots on :3001, logs
@@ -53,6 +54,23 @@ Loop for session a55f4c6b-… failed more than 2 times in a row
 
 Three failures, two of them retries, then a stop that names its reason. Before this the first
 failure ended the task.
+
+Restart recovery, verified by `kill -9`-ing the backend mid-iteration and starting it again:
+
+```
+Found orphaned execution process 67ccc91b-… for session ee869db2-…
+Marked orphaned execution process 67ccc91b-… as failed
+Started FollowUp loop iteration 3/8 for session ee869db2-…
+Resumed the loop for session ee869db2-… after a restart
+```
+
+The resumed iteration found the plan complete, committed nothing and finalized. Re-run with the
+same orphan aged three hours and `UNI_LOOP_RESUME_MINUTES=60`, it is marked failed and left alone —
+a night the panel slept through is picked up, last week's is not.
+
+`POOL_GRUNT` verified against the live teamclaude proxy: the task completed exit 0 and the pool's
+own counters moved (339 → 344 requests), so the pool is really carrying these runs rather than the
+company account quietly taking them.
 
 Disk note: this workspace's `target/` runs ~14G. `reclaim` does not clear cargo targets (it only
 clears `.next`, `.turbo`, `coverage`, `.parcel-cache`), so `cargo clean` is the lever here. Never
@@ -160,6 +178,7 @@ Guards are two ceilings, both in `LoopLimits`:
 | `UNI_LOOP_MAX_MINUTES` | 480 | wall clock over the current streak of agent runs |
 | `UNI_LOOP_GAP_MINUTES` | 30 | idle gap that ends a streak, so a task resumed tomorrow gets a fresh clock |
 | `UNI_LOOP_MAX_RETRIES` | 2 | consecutive failed iterations tolerated; `0` disables retrying |
+| `UNI_LOOP_RESUME_MINUTES` | 1440 | how stale an interrupted loop may be and still resume on restart |
 
 A failed iteration is retried rather than ending the run — upstream finalizes on the first
 failure, which means one hiccup at 2am costs the whole night. A success anywhere in between
