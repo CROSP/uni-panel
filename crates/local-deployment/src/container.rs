@@ -670,7 +670,12 @@ impl LocalContainerService {
                             );
                             container.finalize_task(&ctx).await;
                         }
-                    } else if should_execute_queued {
+                    } else if !matches!(
+                        ctx.execution_process.status,
+                        ExecutionProcessStatus::Killed
+                    ) {
+                        // A failed iteration is retried here, bounded by the loop's own
+                        // consecutive-failure ceiling. Killed means the user stopped it.
                         match container.try_start_loop_iteration(&ctx).await {
                             Ok(true) => started_loop_iteration = true,
                             Ok(false) => container.finalize_task(&ctx).await,
@@ -1160,12 +1165,12 @@ impl LocalContainerService {
             .map(|process| loop_mode::AgentRun {
                 started_at: process.started_at,
                 completed_at: process.completed_at,
+                failed: matches!(process.status, ExecutionProcessStatus::Failed),
             })
             .collect();
 
         let limits = loop_mode::LoopLimits::from_env();
-        let elapsed_minutes = limits.elapsed_minutes(&runs, Utc::now());
-        if let Some(stop) = limits.exceeded_by(iterations, elapsed_minutes) {
+        if let Some(stop) = limits.exceeded_by(&runs, Utc::now()) {
             tracing::info!("Loop for session {} {}", ctx.session.id, stop);
             return Ok(false);
         }

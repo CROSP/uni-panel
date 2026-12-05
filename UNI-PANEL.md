@@ -17,6 +17,7 @@ Upstream remote is `upstream`. Keep the fork thin — only the files listed belo
 | D5 | iteration number in the process list | done |
 | D6 | wall-clock + iteration ceilings, loop-by-default switch | done, tests pass |
 | D7 | bulk import of real repos (`scripts/uni-import-repos.mjs`) | done |
+| D8 | retry a crashed iteration instead of ending the run | done, verified end-to-end |
 
 Verified 2026-12-05: `cargo test -p executors loop_mode` 3 passed / 0 failed;
 `cargo build --bin server` exit 0 on `nightly-2026-08-01`; backend boots on :3001, logs
@@ -42,6 +43,16 @@ Same shape on `GRUNT_RALPH` (2026-12-05, `UNI_LOOP_MAX_ITERATIONS=5`): three com
 ceiling untouched. All four processes in the session are `CodingAgentInitialRequest` with no resume
 id — fresh context every tick — and each carries the original task prompt followed by the Ralph
 instruction, which is `compose_prompt()` doing its job.
+
+Retry, verified against a variant whose command always exits 3, with `UNI_LOOP_MAX_RETRIES=2`:
+
+```
+Started FollowUp loop iteration 2/10 … 3/10
+Loop for session a55f4c6b-… failed more than 2 times in a row
+```
+
+Three failures, two of them retries, then a stop that names its reason. Before this the first
+failure ended the task.
 
 Disk note: this workspace's `target/` runs ~14G. `reclaim` does not clear cargo targets (it only
 clears `.next`, `.turbo`, `coverage`, `.parcel-cache`), so `cargo clean` is the lever here. Never
@@ -148,6 +159,11 @@ Guards are two ceilings, both in `LoopLimits`:
 | `UNI_LOOP_MAX_ITERATIONS` | 10 | runaway iteration count |
 | `UNI_LOOP_MAX_MINUTES` | 480 | wall clock over the current streak of agent runs |
 | `UNI_LOOP_GAP_MINUTES` | 30 | idle gap that ends a streak, so a task resumed tomorrow gets a fresh clock |
+| `UNI_LOOP_MAX_RETRIES` | 2 | consecutive failed iterations tolerated; `0` disables retrying |
+
+A failed iteration is retried rather than ending the run — upstream finalizes on the first
+failure, which means one hiccup at 2am costs the whole night. A success anywhere in between
+clears the streak. `Killed` is never retried: that is the user stopping it.
 
 Wall clock rather than tokens on purpose: no usable per-process cost is persisted, reaching one
 means parsing the normalized log stream, and "do not outlive the night I started you for" is the

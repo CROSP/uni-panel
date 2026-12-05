@@ -10,6 +10,9 @@ pub const DEFAULT_MAX_MINUTES: i64 = 480;
 /// Iterations start seconds apart, so a gap this long means a human came back and the
 /// time budget belongs to a new run rather than the one that ended yesterday.
 pub const DEFAULT_GAP_MINUTES: i64 = 30;
+/// A crash at 2am should not cost the whole night, but a loop that only ever fails
+/// should not keep paying for it either.
+pub const DEFAULT_MAX_RETRIES: u32 = 2;
 
 const FOLLOW_UP_SUFFIX: &str = "_LOOP";
 const RALPH_SUFFIX: &str = "_RALPH";
@@ -97,6 +100,8 @@ pub struct LoopLimits {
     /// an unattended overnight run actually has to be bounded by.
     pub minutes: i64,
     pub gap_minutes: i64,
+    /// Consecutive failed iterations tolerated before the loop gives up.
+    pub retries: u32,
 }
 
 impl Default for LoopLimits {
@@ -105,6 +110,7 @@ impl Default for LoopLimits {
             iterations: DEFAULT_MAX_ITERATIONS,
             minutes: DEFAULT_MAX_MINUTES,
             gap_minutes: DEFAULT_GAP_MINUTES,
+            retries: DEFAULT_MAX_RETRIES,
         }
     }
 }
@@ -113,9 +119,11 @@ impl LoopLimits {
     pub fn from_env() -> Self {
         let fallback = Self::default();
         Self {
-            iterations: env_number("UNI_LOOP_MAX_ITERATIONS").unwrap_or(fallback.iterations),
-            minutes: env_number("UNI_LOOP_MAX_MINUTES").unwrap_or(fallback.minutes),
-            gap_minutes: env_number("UNI_LOOP_GAP_MINUTES").unwrap_or(fallback.gap_minutes),
+            iterations: positive("UNI_LOOP_MAX_ITERATIONS").unwrap_or(fallback.iterations),
+            minutes: positive("UNI_LOOP_MAX_MINUTES").unwrap_or(fallback.minutes),
+            gap_minutes: positive("UNI_LOOP_GAP_MINUTES").unwrap_or(fallback.gap_minutes),
+            // Zero is a real choice here: never retry.
+            retries: env_number("UNI_LOOP_MAX_RETRIES").unwrap_or(fallback.retries),
         }
     }
 
@@ -137,14 +145,19 @@ impl LoopLimits {
         (now - streak_start).num_minutes()
     }
 
-    pub fn exceeded_by(&self, iterations: u32, elapsed_minutes: i64) -> Option<LoopStop> {
+    pub fn exceeded_by(&self, runs: &[AgentRun], now: DateTime<Utc>) -> Option<LoopStop> {
+        let iterations = runs.len() as u32;
         if iterations >= self.iterations {
-            Some(LoopStop::IterationCeiling(self.iterations))
-        } else if elapsed_minutes >= self.minutes {
-            Some(LoopStop::TimeCeiling(self.minutes))
-        } else {
-            None
+            return Some(LoopStop::IterationCeiling(self.iterations));
         }
+        if self.elapsed_minutes(runs, now) >= self.minutes {
+            return Some(LoopStop::TimeCeiling(self.minutes));
+        }
+        let failures = runs.iter().rev().take_while(|run| run.failed).count() as u32;
+        if failures > self.retries {
+            return Some(LoopStop::FailureCeiling(self.retries));
+        }
+        None
     }
 }
 
@@ -152,12 +165,14 @@ impl LoopLimits {
 pub struct AgentRun {
     pub started_at: DateTime<Utc>,
     pub completed_at: Option<DateTime<Utc>>,
+    pub failed: bool,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum LoopStop {
     IterationCeiling(u32),
     TimeCeiling(i64),
+    FailureCeiling(u32),
 }
 
 impl fmt::Display for LoopStop {
@@ -165,15 +180,17 @@ impl fmt::Display for LoopStop {
         match self {
             Self::IterationCeiling(max) => write!(f, "hit its ceiling of {max} iterations"),
             Self::TimeCeiling(max) => write!(f, "ran past its ceiling of {max} minutes"),
+            Self::FailureCeiling(max) => write!(f, "failed more than {max} times in a row"),
         }
     }
 }
 
-fn env_number<T: std::str::FromStr + PartialOrd + Default>(key: &str) -> Option<T> {
-    env::var(key)
-        .ok()
-        .and_then(|v| v.trim().parse().ok())
-        .filter(|v: &T| *v > T::default())
+fn env_number<T: std::str::FromStr>(key: &str) -> Option<T> {
+    env::var(key).ok().and_then(|v| v.trim().parse().ok())
+}
+
+fn positive<T: std::str::FromStr + PartialOrd + Default>(key: &str) -> Option<T> {
+    env_number(key).filter(|v: &T| *v > T::default())
 }
 
 fn env_prompt(key: &str, fallback: &str) -> String {
@@ -226,42 +243,74 @@ mod tests {
         );
     }
 
+    fn run(start: i64, end: i64) -> AgentRun {
+        AgentRun {
+            started_at: at(start),
+            completed_at: Some(at(end)),
+            failed: false,
+        }
+    }
+
+    fn at(minutes: i64) -> DateTime<Utc> {
+        DateTime::<Utc>::UNIX_EPOCH + chrono::Duration::minutes(minutes)
+    }
+
     #[test]
     fn ceilings_stop_the_loop_and_say_which_one() {
         let limits = LoopLimits {
             iterations: 3,
             minutes: 60,
+            retries: 1,
             ..LoopLimits::default()
         };
-        assert_eq!(limits.exceeded_by(1, 10), None);
+
+        assert_eq!(limits.exceeded_by(&[run(0, 5)], at(10)), None);
         assert_eq!(
-            limits.exceeded_by(3, 10),
+            limits.exceeded_by(&[run(0, 1), run(2, 3), run(4, 5)], at(10)),
             Some(LoopStop::IterationCeiling(3))
         );
-        assert_eq!(limits.exceeded_by(1, 60), Some(LoopStop::TimeCeiling(60)));
         assert_eq!(
-            limits.exceeded_by(9, 999),
-            Some(LoopStop::IterationCeiling(3))
+            limits.exceeded_by(&[run(0, 5)], at(60)),
+            Some(LoopStop::TimeCeiling(60))
         );
         assert!(LoopStop::TimeCeiling(60).to_string().contains("60 minutes"));
     }
 
     #[test]
-    fn the_clock_restarts_when_a_human_comes_back() {
-        let limits = LoopLimits::default();
-        let t = |mins: i64| DateTime::<Utc>::UNIX_EPOCH + chrono::Duration::minutes(mins);
-        let run = |start: i64, end: i64| AgentRun {
-            started_at: t(start),
-            completed_at: Some(t(end)),
+    fn a_crash_is_retried_but_a_broken_loop_is_not() {
+        let limits = LoopLimits {
+            retries: 1,
+            ..LoopLimits::default()
+        };
+        let failed = |start: i64, end: i64| AgentRun {
+            failed: true,
+            ..run(start, end)
         };
 
+        // One failure after good work is a hiccup worth retrying.
+        assert_eq!(limits.exceeded_by(&[run(0, 5), failed(6, 7)], at(10)), None);
+        assert_eq!(
+            limits.exceeded_by(&[run(0, 5), failed(6, 7), failed(8, 9)], at(10)),
+            Some(LoopStop::FailureCeiling(1))
+        );
+        // A success in between clears the streak.
+        assert_eq!(
+            limits.exceeded_by(&[failed(0, 1), run(2, 3), failed(4, 5)], at(10)),
+            None
+        );
+    }
+
+    #[test]
+    fn the_clock_restarts_when_a_human_comes_back() {
+        let limits = LoopLimits::default();
+
         let streak = [run(0, 5), run(6, 10), run(11, 15)];
-        assert_eq!(limits.elapsed_minutes(&streak, t(20)), 20);
+        assert_eq!(limits.elapsed_minutes(&streak, at(20)), 20);
 
         let resumed = [run(0, 5), run(2000, 2005)];
-        assert_eq!(limits.elapsed_minutes(&resumed, t(2010)), 10);
+        assert_eq!(limits.elapsed_minutes(&resumed, at(2010)), 10);
 
-        assert_eq!(limits.elapsed_minutes(&[], t(99)), 0);
+        assert_eq!(limits.elapsed_minutes(&[], at(99)), 0);
     }
 
     #[test]
