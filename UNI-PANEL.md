@@ -13,14 +13,15 @@ Upstream remote is `upstream`. Keep the fork thin — only the files listed belo
 | D4 | model tier per phase (PLAN/BUILD/GRUNT/ROUTER) | done, verified at runtime |
 | D2a | `CLAUDE_CODE_AUTO_COMPACT_WINDOW` on every variant | done, verified at runtime |
 | D1 | auto-continue loop (`_LOOP` / `_RALPH`) | done, tests pass, served by API |
-| D2b | fresh-context iteration instead of log parsing | done via `_RALPH` |
+| D2b | fresh-context iteration instead of log parsing | done via `_RALPH`, verified end-to-end |
+| D5 | iteration number in the process list | done |
 
-Verified 2026-12-04: `cargo test -p executors loop_mode` 2 passed / 0 failed;
+Verified 2026-12-05: `cargo test -p executors loop_mode` 3 passed / 0 failed;
 `cargo build --bin server` exit 0 on `nightly-2026-08-01`; backend boots on :3001, logs
-`Loaded user profile overrides from profiles.json`, and `GET /api/profiles` serves all 10
-CLAUDE_CODE variants (incl. `BUILD_LOOP`, `POOL_BUILD_LOOP`, `POOL_BUILD_RALPH`) merged over the
-9 built-in executors. `cargo fmt --all`, `pnpm run format` and
-`cargo clippy -p executors -p local-deployment --all-targets -- -D warnings` all clean.
+`Loaded user profile overrides from profiles.json`, and `GET /api/profiles` serves all 12
+CLAUDE_CODE variants merged over the 9 built-in executors. `cargo fmt --all`, `pnpm run format`,
+`cargo clippy -p executors -p local-deployment --all-targets -- -D warnings`, `ui:check`,
+`web-core:check`, `ui:lint`, `local-web:lint` and the i18n key check all clean.
 
 End-to-end, against a throwaway repo holding a three-step `PLAN.md`, run on `GRUNT_LOOP` (haiku)
 with `UNI_LOOP_MAX_ITERATIONS=4`:
@@ -33,6 +34,12 @@ Skipping cleanup script — no changes made by coding agent
 Three commits, one per iteration, in order; all three boxes ticked; the fourth iteration committed
 nothing and the task finalized. The ceiling was never reached — **the loop stopped because the work
 was done**, which is the whole design.
+
+Same shape on `GRUNT_RALPH` (2026-12-05, `UNI_LOOP_MAX_ITERATIONS=5`): three commits
+(`alpha.txt`/`beta.txt`/`gamma.txt`, each ticking its own box), fourth iteration committed nothing,
+ceiling untouched. All four processes in the session are `CodingAgentInitialRequest` with no resume
+id — fresh context every tick — and each carries the original task prompt followed by the Ralph
+instruction, which is `compose_prompt()` doing its job.
 
 Disk note: this workspace's `target/` runs ~14G. `reclaim` does not clear cargo targets (it only
 clears `.next`, `.turbo`, `coverage`, `.parcel-cache`), so `cargo clean` is the lever here. Never
@@ -67,6 +74,11 @@ holds the teamclaude proxy token; regenerate instead of copying).
 | `POOL_BUILD` | sonnet | high | teamclaude pool (rotates on quota) |
 | `POOL_GRUNT` | haiku | medium | teamclaude pool |
 | `ROUTER` | per claude-code-router config | — | ccr |
+| `BUILD_LOOP` | sonnet | high | company account |
+| `GRUNT_LOOP` | haiku | medium | company account |
+| `GRUNT_RALPH` | haiku | medium | company account |
+| `POOL_BUILD_LOOP` | sonnet | high | teamclaude pool |
+| `POOL_BUILD_RALPH` | sonnet | high | teamclaude pool |
 
 Regenerate after any teamclaude token change:
 
@@ -95,8 +107,14 @@ chain when a coding agent produced no commits (`local-deployment/src/container.r
 "finished" and "stalled" collapse into one cheap, honest signal. Only a runaway ceiling is left:
 `UNI_LOOP_MAX_ITERATIONS` (default 10), counted from the session's existing coding-agent processes.
 
+Each iteration is one more coding-agent process on the session, so the process list numbers them
+(`Coding Agent #3`) once a session has more than one — same definition the ceiling counts, no new
+API surface.
+
 Files:
 - `crates/executors/src/loop_mode.rs` — mode, ceiling, prompts (`UNI_LOOP_PROMPT`, `UNI_RALPH_PROMPT`)
+- `packages/ui/src/components/ProcessListItem.tsx`, `packages/web-core/src/pages/workspaces/ProcessListContainer.tsx`
+  — iteration number
 - `crates/local-deployment/src/container.rs` — `try_start_loop_iteration()`, called from the
   post-exit path where a task would otherwise finalize. Gated on `should_execute_queued`, so a
   failed or killed iteration never loops.
@@ -110,21 +128,17 @@ Anchor points, verified:
 - `crates/local-deployment/src/container.rs:616` — `has_chained_follow_up`, sitting next to the
   existing `queued_message` path.
 
-Change: when the variant is a loop variant and `next_action()` is `None`, synthesize a
-`CodingAgentFollowUpRequest` (`crates/executors/src/actions/coding_agent_follow_up.rs`) carrying
-the same session id, and hand it to `start_execution` instead of finalizing.
+When the variant is a loop variant and the task would otherwise finalize, the next iteration is
+synthesized instead: a `CodingAgentFollowUpRequest` carrying the latest agent session id for
+`_LOOP`, or a `CodingAgentInitialRequest` with the original task prompt restated for `_RALPH`.
 
-Guards, all required — a loop without them is a token fire:
-- `max_iterations` per attempt
-- token/cost budget per attempt
-- stall detector: no new commits and no diff for N iterations → stop
-- completion sentinel in agent output → stop
+Guards: `UNI_LOOP_MAX_ITERATIONS` is the only one, and that is deliberate. A token budget, a stall
+detector and a completion sentinel all collapse into the commit gate — an iteration that commits
+nothing ends the loop, whether the plan is finished or the agent is stuck. No schema change, so
+there is nothing to migrate.
 
-Schema: add `loop_mode`, `iteration`, `max_iterations`, `budget_spent` to the attempt row
-(`crates/db/src/models/`, new migration).
-
-Prior art to read before writing: `magele758/hyper-vibekanban` (board event → auto enqueue →
-execute → write-back).
+Still missing, and real: a wall-clock or cost ceiling. The iteration ceiling bounds count, not
+spend, so a loop of expensive iterations is bounded only by `UNI_LOOP_MAX_ITERATIONS × cost`.
 
 ## D2 — auto-compact before context death
 
