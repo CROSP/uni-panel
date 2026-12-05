@@ -19,6 +19,7 @@ Upstream remote is `upstream`. Keep the fork thin — only the files listed belo
 | D7 | bulk import of real repos (`scripts/uni-import-repos.mjs`) | done |
 | D8 | retry a crashed iteration instead of ending the run | done, verified end-to-end |
 | D9 | resume an interrupted loop when the panel restarts | done, verified end-to-end |
+| D10 | the completion notification says how the loop ended | done, verified end-to-end |
 
 Verified 2026-12-05: `cargo test -p executors loop_mode` 3 passed / 0 failed;
 `cargo build --bin server` exit 0 on `nightly-2026-08-01`; backend boots on :3001, logs
@@ -67,6 +68,22 @@ Resumed the loop for session ee869db2-… after a restart
 The resumed iteration found the plan complete, committed nothing and finalized. Re-run with the
 same orphan aged three hours and `UNI_LOOP_RESUME_MINUTES=60`, it is marked failed and left alone —
 a night the panel slept through is picked up, last week's is not.
+
+Loop endings, captured by shimming `osascript` so the real notification text is the evidence:
+
+```
+Workspace Stopped: notify-a2
+⏹ 'notify-a2' stopped after 2 iterations: hit its ceiling of 2 iterations
+
+Workspace Complete: notify-b
+✅ 'notify-b' finished its plan after 3 iterations
+
+Workspace Complete: notify-d
+✅ 'notify-d' completed successfully
+```
+
+The third is a looping variant whose first run committed nothing, which is a plain task and not a
+loop ending — hence the unchanged message.
 
 `POOL_GRUNT` verified against the live teamclaude proxy: the task completed exit 0 and the pool's
 own counters moved (339 → 344 requests), so the pool is really carrying these runs rather than the
@@ -148,6 +165,10 @@ chain when a coding agent produced no commits (`local-deployment/src/container.r
 Each iteration is one more coding-agent process on the session, so the process list numbers them
 (`Coding Agent #3`) once a session has more than one — same definition the ceiling counts, no new
 API surface.
+
+Overnight the macOS notification is the only thing that reaches a sleeping human, so it carries the
+ending rather than a uniform "completed successfully": a stopped loop is titled `Workspace Stopped`
+and names the ceiling it hit. Same rule as the badge — one run is a plain task, not a loop.
 
 Files:
 - `crates/executors/src/loop_mode.rs` — mode, ceiling, prompts (`UNI_LOOP_PROMPT`, `UNI_RALPH_PROMPT`)

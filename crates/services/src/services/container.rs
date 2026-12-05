@@ -41,6 +41,7 @@ use executors::{
             patch::{fix_patch_ops, is_add_or_replace, patch_entry_path},
         },
     },
+    loop_mode::LoopOutcome,
     profile::{ExecutorConfig, ExecutorProfileId},
 };
 use futures::{StreamExt, future, stream::BoxStream};
@@ -235,9 +236,19 @@ pub trait ContainerService {
     }
 
     /// Finalize workspace execution by sending notifications
-    async fn finalize_task(&self, ctx: &ExecutionContext) {
+    async fn finalize_task(&self, ctx: &ExecutionContext, outcome: LoopOutcome) {
         // Skip notification if process was intentionally killed by user
         if matches!(ctx.execution_process.status, ExecutionProcessStatus::Killed) {
+            return;
+        }
+        if matches!(
+            ctx.execution_process.status,
+            ExecutionProcessStatus::Running
+        ) {
+            tracing::warn!(
+                "Tried to notify workspace completion for {} but process is still running!",
+                ctx.workspace.id
+            );
             return;
         }
 
@@ -246,24 +257,23 @@ pub trait ContainerService {
             .name
             .as_deref()
             .unwrap_or(&ctx.workspace.branch);
-        let title = format!("Workspace Complete: {}", workspace_name);
-        let message = match ctx.execution_process.status {
-            ExecutionProcessStatus::Completed => format!(
-                "✅ '{}' completed successfully\nBranch: {:?}\nExecutor: {:?}",
-                workspace_name, ctx.workspace.branch, ctx.session.executor
-            ),
-            ExecutionProcessStatus::Failed => format!(
-                "❌ '{}' execution failed\nBranch: {:?}\nExecutor: {:?}",
-                workspace_name, ctx.workspace.branch, ctx.session.executor
-            ),
-            _ => {
-                tracing::warn!(
-                    "Tried to notify workspace completion for {} but process is still running!",
-                    ctx.workspace.id
-                );
-                return;
-            }
+        let title = if outcome.stopped_early() {
+            format!("Workspace Stopped: {}", workspace_name)
+        } else {
+            format!("Workspace Complete: {}", workspace_name)
         };
+        // A loop decides its own ending, so it outranks the last process's exit status.
+        let headline = outcome.headline(workspace_name).unwrap_or_else(|| {
+            if matches!(ctx.execution_process.status, ExecutionProcessStatus::Failed) {
+                format!("\u{274c} '{}' execution failed", workspace_name)
+            } else {
+                format!("\u{2705} '{}' completed successfully", workspace_name)
+            }
+        });
+        let message = format!(
+            "{}\nBranch: {:?}\nExecutor: {:?}",
+            headline, ctx.workspace.branch, ctx.session.executor
+        );
         self.notification_service()
             .notify(&title, &message, Some(ctx.workspace.id))
             .await;

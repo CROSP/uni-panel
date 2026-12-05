@@ -35,7 +35,7 @@ use executors::{
     env::{ExecutionEnv, RepoContext},
     executors::{CancellationToken, ExecutorExitResult, ExecutorExitSignal},
     logs::{NormalizedEntryType, utils::patch::extract_normalized_entry_from_patch},
-    loop_mode::{self, LoopMode},
+    loop_mode::{self, LoopMode, LoopOutcome},
 };
 use futures::{FutureExt, TryStreamExt, stream::select};
 use git::GitService;
@@ -605,7 +605,11 @@ impl LocalContainerService {
                         );
 
                         // Manually finalize task since we're bypassing normal execution flow
-                        container.finalize_task(&ctx).await;
+                        let outcome = match container.loop_iterations(&ctx).await {
+                            Some(iterations) => LoopOutcome::Finished { iterations },
+                            None => LoopOutcome::NotLooping,
+                        };
+                        container.finalize_task(&ctx, outcome).await;
                         already_finalized = true;
                     }
                 }
@@ -657,7 +661,7 @@ impl LocalContainerService {
                             {
                                 tracing::error!("Failed to start queued follow-up: {}", e);
                                 // Fall back to finalization if follow-up fails
-                                container.finalize_task(&ctx).await;
+                                container.finalize_task(&ctx, LoopOutcome::NotLooping).await;
                             } else {
                                 started_queued_follow_up = true;
                             }
@@ -668,7 +672,7 @@ impl LocalContainerService {
                                 ctx.session.id,
                                 ctx.execution_process.status
                             );
-                            container.finalize_task(&ctx).await;
+                            container.finalize_task(&ctx, LoopOutcome::NotLooping).await;
                         }
                     } else if !matches!(
                         ctx.execution_process.status,
@@ -677,15 +681,15 @@ impl LocalContainerService {
                         // A failed iteration is retried here, bounded by the loop's own
                         // consecutive-failure ceiling. Killed means the user stopped it.
                         match container.try_start_loop_iteration(&ctx).await {
-                            Ok(true) => started_loop_iteration = true,
-                            Ok(false) => container.finalize_task(&ctx).await,
+                            Ok(LoopOutcome::Running) => started_loop_iteration = true,
+                            Ok(outcome) => container.finalize_task(&ctx, outcome).await,
                             Err(e) => {
                                 tracing::error!("Failed to start loop iteration: {}", e);
-                                container.finalize_task(&ctx).await;
+                                container.finalize_task(&ctx, LoopOutcome::NotLooping).await;
                             }
                         }
                     } else {
-                        container.finalize_task(&ctx).await;
+                        container.finalize_task(&ctx, LoopOutcome::NotLooping).await;
                     }
 
                     let should_mark_turn_unseen = matches!(
@@ -1136,20 +1140,19 @@ impl LocalContainerService {
 
     /// Run one more iteration of a self-continuing task. Callers reach this only after an
     /// iteration succeeded and committed, so an iteration that commits nothing ends the loop.
-    /// Returns whether another iteration was started.
     async fn try_start_loop_iteration(
         &self,
         ctx: &ExecutionContext,
-    ) -> Result<bool, ContainerError> {
+    ) -> Result<LoopOutcome, ContainerError> {
         let executor_config = match ctx.execution_process.executor_action()?.typ() {
             ExecutorActionType::CodingAgentInitialRequest(request) => &request.executor_config,
             ExecutorActionType::CodingAgentFollowUpRequest(request) => &request.executor_config,
-            _ => return Ok(false),
+            _ => return Ok(LoopOutcome::NotLooping),
         };
 
         let mode = LoopMode::from_variant(executor_config.variant.as_deref()).or_env_default();
         if !mode.is_enabled() {
-            return Ok(false);
+            return Ok(LoopOutcome::NotLooping);
         }
 
         let processes =
@@ -1172,7 +1175,7 @@ impl LocalContainerService {
         let limits = loop_mode::LoopLimits::from_env();
         if let Some(stop) = limits.exceeded_by(&runs, Utc::now()) {
             tracing::info!("Loop for session {} {}", ctx.session.id, stop);
-            return Ok(false);
+            return Ok(LoopOutcome::Stopped { iterations, stop });
         }
 
         // Processes arrive oldest first, so this is the prompt that opened the task.
@@ -1236,7 +1239,32 @@ impl LocalContainerService {
             limits.iterations,
             ctx.session.id
         );
-        Ok(true)
+        Ok(LoopOutcome::Running)
+    }
+
+    /// Iterations run so far, when this session has actually been looping. One run is a
+    /// plain task that happened to commit nothing, which is not a loop ending.
+    async fn loop_iterations(&self, ctx: &ExecutionContext) -> Option<u32> {
+        let executor_config = match ctx.execution_process.executor_action().ok()?.typ() {
+            ExecutorActionType::CodingAgentInitialRequest(request) => &request.executor_config,
+            ExecutorActionType::CodingAgentFollowUpRequest(request) => &request.executor_config,
+            _ => return None,
+        };
+        if !LoopMode::from_variant(executor_config.variant.as_deref())
+            .or_env_default()
+            .is_enabled()
+        {
+            return None;
+        }
+
+        let processes = ExecutionProcess::find_by_session_id(&self.db.pool, ctx.session.id, false)
+            .await
+            .ok()?;
+        let iterations = processes
+            .iter()
+            .filter(|process| matches!(process.run_reason, ExecutionProcessRunReason::CodingAgent))
+            .count() as u32;
+        (iterations > 1).then_some(iterations)
     }
 }
 
@@ -1273,7 +1301,10 @@ impl ContainerService for LocalContainerService {
             return Ok(());
         }
 
-        if self.try_start_loop_iteration(ctx).await? {
+        if matches!(
+            self.try_start_loop_iteration(ctx).await?,
+            LoopOutcome::Running
+        ) {
             tracing::info!(
                 "Resumed the loop for session {} after a restart",
                 ctx.session.id

@@ -187,6 +187,41 @@ impl fmt::Display for LoopStop {
     }
 }
 
+/// How a self-continuing task is doing, reported each time an iteration ends.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum LoopOutcome {
+    NotLooping,
+    Running,
+    /// The plan was complete, so the last iteration committed nothing.
+    Finished {
+        iterations: u32,
+    },
+    Stopped {
+        iterations: u32,
+        stop: LoopStop,
+    },
+}
+
+impl LoopOutcome {
+    /// Overnight the completion notification is the only thing that reaches a sleeping human,
+    /// so it has to say whether the plan was finished or a ceiling cut it short.
+    pub fn headline(&self, workspace: &str) -> Option<String> {
+        match self {
+            Self::NotLooping | Self::Running => None,
+            Self::Finished { iterations } => Some(format!(
+                "\u{2705} '{workspace}' finished its plan after {iterations} iterations"
+            )),
+            Self::Stopped { iterations, stop } => Some(format!(
+                "\u{23f9} '{workspace}' stopped after {iterations} iterations: {stop}"
+            )),
+        }
+    }
+
+    pub fn stopped_early(&self) -> bool {
+        matches!(self, Self::Stopped { .. })
+    }
+}
+
 /// How stale an interrupted loop may be and still be picked up when the panel restarts.
 pub fn resume_within_minutes() -> i64 {
     positive("UNI_LOOP_RESUME_MINUTES").unwrap_or(DEFAULT_RESUME_MINUTES)
@@ -211,6 +246,27 @@ fn env_prompt(key: &str, fallback: &str) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_notification_says_how_the_loop_ended() {
+        assert_eq!(LoopOutcome::NotLooping.headline("api"), None);
+        assert_eq!(LoopOutcome::Running.headline("api"), None);
+        let finished = LoopOutcome::Finished { iterations: 4 };
+        assert_eq!(
+            finished.headline("api").unwrap(),
+            "\u{2705} 'api' finished its plan after 4 iterations"
+        );
+        let stopped = LoopOutcome::Stopped {
+            iterations: 10,
+            stop: LoopStop::IterationCeiling(10),
+        };
+        assert_eq!(
+            stopped.headline("api").unwrap(),
+            "\u{23f9} 'api' stopped after 10 iterations: hit its ceiling of 10 iterations"
+        );
+        assert!(stopped.stopped_early());
+        assert!(!finished.stopped_early());
+    }
 
     #[test]
     fn variant_suffix_selects_mode() {
