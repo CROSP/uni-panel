@@ -42,6 +42,21 @@ export function ProcessListContainer() {
     });
   }, [executionProcessesVisible]);
 
+  // A self-continuing task runs one coding agent per iteration, so without a number
+  // the list is a stack of identical rows.
+  const iterationByProcessId = useMemo(() => {
+    const codingAgents = [...executionProcessesVisible]
+      .filter((process) => process.run_reason === 'codingagent')
+      .sort(
+        (a, b) =>
+          new Date(a.created_at).getTime() - new Date(b.created_at).getTime()
+      );
+    if (codingAgents.length < 2) {
+      return new Map<string, number>();
+    }
+    return new Map(codingAgents.map((process, i) => [process.id, i + 1]));
+  }, [executionProcessesVisible]);
+
   // Auto-select latest process if none selected (unless disabled)
   useEffect(() => {
     if (
@@ -155,6 +170,7 @@ export function ProcessListContainer() {
             runReason={process.run_reason}
             status={process.status}
             startedAt={process.started_at}
+            iteration={iterationByProcessId.get(process.id)}
             selected={process.id === selectedProcessId}
             onClick={() => handleSelectProcess(process.id)}
           />

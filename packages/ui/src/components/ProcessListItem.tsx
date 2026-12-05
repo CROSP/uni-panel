@@ -11,6 +11,7 @@ interface ProcessListItemProps {
   runReason: string;
   status: string;
   startedAt: string;
+  iteration?: number;
   selected?: boolean;
   onClick?: () => void;
   className?: string;
@@ -86,12 +87,14 @@ export function ProcessListItem({
   runReason,
   status,
   startedAt,
+  iteration,
   selected,
   onClick,
   className,
 }: ProcessListItemProps) {
   const IconComponent = getRunReasonIcon(runReason);
-  const label = getRunReasonLabel(runReason);
+  const baseLabel = getRunReasonLabel(runReason);
+  const label = iteration ? `${baseLabel} #${iteration}` : baseLabel;
   const statusColor = getStatusColor(status);
 
   const isRunning = status === 'running';
