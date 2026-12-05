@@ -15,6 +15,8 @@ Upstream remote is `upstream`. Keep the fork thin — only the files listed belo
 | D1 | auto-continue loop (`_LOOP` / `_RALPH`) | done, tests pass, served by API |
 | D2b | fresh-context iteration instead of log parsing | done via `_RALPH`, verified end-to-end |
 | D5 | iteration number in the process list | done |
+| D6 | wall-clock + iteration ceilings, loop-by-default switch | done, tests pass |
+| D7 | bulk import of real repos (`scripts/uni-import-repos.mjs`) | done |
 
 Verified 2026-12-05: `cargo test -p executors loop_mode` 3 passed / 0 failed;
 `cargo build --bin server` exit 0 on `nightly-2026-08-01`; backend boots on :3001, logs
@@ -80,6 +82,13 @@ holds the teamclaude proxy token; regenerate instead of copying).
 | `POOL_BUILD_LOOP` | sonnet | high | teamclaude pool |
 | `POOL_BUILD_RALPH` | sonnet | high | teamclaude pool |
 
+Import the projects you actually work on (needs the panel running):
+
+```bash
+node scripts/uni-import-repos.mjs --dry             # preview
+node scripts/uni-import-repos.mjs --days 14         # register everything touched in 14d
+```
+
 Regenerate after any teamclaude token change:
 
 ```bash
@@ -132,13 +141,21 @@ When the variant is a loop variant and the task would otherwise finalize, the ne
 synthesized instead: a `CodingAgentFollowUpRequest` carrying the latest agent session id for
 `_LOOP`, or a `CodingAgentInitialRequest` with the original task prompt restated for `_RALPH`.
 
-Guards: `UNI_LOOP_MAX_ITERATIONS` is the only one, and that is deliberate. A token budget, a stall
-detector and a completion sentinel all collapse into the commit gate — an iteration that commits
-nothing ends the loop, whether the plan is finished or the agent is stuck. No schema change, so
-there is nothing to migrate.
+Guards are two ceilings, both in `LoopLimits`:
 
-Still missing, and real: a wall-clock or cost ceiling. The iteration ceiling bounds count, not
-spend, so a loop of expensive iterations is bounded only by `UNI_LOOP_MAX_ITERATIONS × cost`.
+| Env | Default | Bounds |
+|---|---|---|
+| `UNI_LOOP_MAX_ITERATIONS` | 10 | runaway iteration count |
+| `UNI_LOOP_MAX_MINUTES` | 480 | wall clock from the session's first agent run |
+
+Wall clock rather than tokens on purpose: no usable per-process cost is persisted, reaching one
+means parsing the normalized log stream, and "do not outlive the night I started you for" is the
+bound that actually matters. A stall detector and a completion sentinel are absent on purpose too —
+both collapse into the commit gate.
+
+`UNI_LOOP_DEFAULT=ralph|loop` makes every task loop without naming a `_LOOP` variant. Safe by
+construction: a run that commits nothing never reaches `try_start_loop_iteration` at all
+(`container.rs`, `should_start_next` finalizes first), so a question-answering task cannot loop.
 
 ## D2 — auto-compact before context death
 
