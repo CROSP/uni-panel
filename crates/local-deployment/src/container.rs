@@ -8,6 +8,7 @@ use std::{
 
 use anyhow::anyhow;
 use async_trait::async_trait;
+use chrono::Utc;
 use command_group::AsyncGroupChild;
 use db::{
     DBService,
@@ -1141,24 +1142,31 @@ impl LocalContainerService {
             _ => return Ok(false),
         };
 
-        let mode = LoopMode::from_variant(executor_config.variant.as_deref());
+        let mode = LoopMode::from_variant(executor_config.variant.as_deref()).or_env_default();
         if !mode.is_enabled() {
             return Ok(false);
         }
 
         let processes =
             ExecutionProcess::find_by_session_id(&self.db.pool, ctx.session.id, false).await?;
-        let iterations = processes
+        let agent_runs: Vec<_> = processes
             .iter()
             .filter(|process| matches!(process.run_reason, ExecutionProcessRunReason::CodingAgent))
-            .count() as u32;
-        let max_iterations = loop_mode::max_iterations();
-        if iterations >= max_iterations {
-            tracing::info!(
-                "Loop for session {} stopped at its {} iteration ceiling",
-                ctx.session.id,
-                max_iterations
-            );
+            .collect();
+        let iterations = agent_runs.len() as u32;
+        // Processes arrive oldest first, which is the order the streak is measured in.
+        let runs: Vec<_> = agent_runs
+            .iter()
+            .map(|process| loop_mode::AgentRun {
+                started_at: process.started_at,
+                completed_at: process.completed_at,
+            })
+            .collect();
+
+        let limits = loop_mode::LoopLimits::from_env();
+        let elapsed_minutes = limits.elapsed_minutes(&runs, Utc::now());
+        if let Some(stop) = limits.exceeded_by(iterations, elapsed_minutes) {
+            tracing::info!("Loop for session {} {}", ctx.session.id, stop);
             return Ok(false);
         }
 
@@ -1220,7 +1228,7 @@ impl LocalContainerService {
             "Started {:?} loop iteration {}/{} for session {}",
             mode,
             iterations + 1,
-            max_iterations,
+            limits.iterations,
             ctx.session.id
         );
         Ok(true)
