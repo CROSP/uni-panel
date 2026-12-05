@@ -146,7 +146,8 @@ Guards are two ceilings, both in `LoopLimits`:
 | Env | Default | Bounds |
 |---|---|---|
 | `UNI_LOOP_MAX_ITERATIONS` | 10 | runaway iteration count |
-| `UNI_LOOP_MAX_MINUTES` | 480 | wall clock from the session's first agent run |
+| `UNI_LOOP_MAX_MINUTES` | 480 | wall clock over the current streak of agent runs |
+| `UNI_LOOP_GAP_MINUTES` | 30 | idle gap that ends a streak, so a task resumed tomorrow gets a fresh clock |
 
 Wall clock rather than tokens on purpose: no usable per-process cost is persisted, reaching one
 means parsing the normalized log stream, and "do not outlive the night I started you for" is the
@@ -173,8 +174,11 @@ fresh context plus durable state on disk is the Ralph pattern and avoids summary
 
 ```bash
 pnpm install
-pnpm run dev        # backend watch + web app, ports auto-assigned
+pnpm run uni        # sources .env, loops by default, then runs pnpm run dev
+pnpm run dev        # upstream behaviour: loop only on a _LOOP / _RALPH variant
 ```
+
+`.env.example` lists the loop knobs; copy it to `.env` (gitignored) to change them.
 
 Rust pinned to `nightly-2026-08-01` (`rust-toolchain.toml`); `cargo-watch` required for
 `backend:dev:watch`. Dev assets live in `./dev_assets`, prod in
