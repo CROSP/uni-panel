@@ -266,6 +266,17 @@ impl LoopLadder {
         Self { rungs }
     }
 
+    /// A group may name its own ladder, so work repositories need not share a chain of
+    /// agents with side projects.
+    pub fn for_group(group: Option<&str>) -> Self {
+        group
+            .map(group_env_key)
+            .and_then(|key| env::var(key).ok())
+            .map(|spec| Self::parse(&spec))
+            .filter(|ladder| !ladder.is_empty())
+            .unwrap_or_else(Self::from_env)
+    }
+
     pub fn is_empty(&self) -> bool {
         self.rungs.is_empty()
     }
@@ -291,6 +302,20 @@ impl LoopLadder {
         };
         self.rungs.get(next)
     }
+}
+
+fn group_env_key(group: &str) -> String {
+    let suffix: String = group
+        .chars()
+        .map(|c| {
+            if c.is_ascii_alphanumeric() {
+                c.to_ascii_uppercase()
+            } else {
+                '_'
+            }
+        })
+        .collect();
+    format!("UNI_LOOP_LADDER_{suffix}")
 }
 
 /// Whether an agent that stopped this full should hand the task to the next one.
@@ -425,6 +450,13 @@ mod tests {
         assert_eq!(entered.variant, "POOL_BUILD");
 
         assert_eq!(LoopLadder::parse("  ,  ").next("CODEX", None, true), None);
+    }
+
+    #[test]
+    fn a_group_names_its_own_ladder() {
+        assert_eq!(group_env_key("products"), "UNI_LOOP_LADDER_PRODUCTS");
+        assert_eq!(group_env_key("my pets"), "UNI_LOOP_LADDER_MY_PETS");
+        assert_eq!(group_env_key("Temp"), "UNI_LOOP_LADDER_TEMP");
     }
 
     #[test]

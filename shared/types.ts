@@ -154,7 +154,11 @@ export type UpdateScratch = { payload: ScratchPayload, };
 
 export type Workspace = { id: string, task_id: string | null, container_ref: string | null, branch: string, setup_completed_at: string | null, created_at: string, updated_at: string, archived: boolean, pinned: boolean, name: string | null, worktree_deleted: boolean, };
 
-export type WorkspaceWithStatus = { is_running: boolean, is_errored: boolean, id: string, task_id: string | null, container_ref: string | null, branch: string, setup_completed_at: string | null, created_at: string, updated_at: string, archived: boolean, pinned: boolean, name: string | null, worktree_deleted: boolean, };
+export type WorkspaceWithStatus = { is_running: boolean, is_errored: boolean, 
+/**
+ * The folder its repository sits in, which is how work and side projects stay apart.
+ */
+repo_group: string | null, id: string, task_id: string | null, container_ref: string | null, branch: string, setup_completed_at: string | null, created_at: string, updated_at: string, archived: boolean, pinned: boolean, name: string | null, worktree_deleted: boolean, };
 
 export type Session = { id: string, workspace_id: string, name: string | null, executor: string | null, agent_working_dir: string | null, created_at: string, updated_at: string, };
 
@@ -489,6 +493,14 @@ pr_number: bigint | null,
 pr_url: string | null, };
 
 export type WorkspaceSummaryResponse = { summaries: Array<WorkspaceSummary>, };
+
+export type PlanStep = { text: string, done: boolean, };
+
+export type WorkspacePlan = { 
+/**
+ * Relative to the workspace, so the UI can say which repository the plan belongs to.
+ */
+path: string, steps: Array<PlanStep>, done: number, };
 
 export type DiffStats = { files_changed: number, lines_added: number, lines_removed: number, };
 

@@ -16,6 +16,7 @@ export interface SidebarWorkspace {
   id: string;
   name: string;
   branch: string;
+  repoGroup?: string;
   createdAt: string;
   updatedAt: string;
   description: string;
@@ -60,6 +61,7 @@ function toSidebarWorkspace(
     id: ws.id,
     name: ws.name ?? ws.branch, // Use name if available, fallback to branch
     branch: ws.branch,
+    repoGroup: ws.repo_group ?? undefined,
     createdAt: ws.created_at,
     updatedAt: ws.updated_at,
     description: '',

@@ -1235,8 +1235,14 @@ impl LocalContainerService {
             || self
                 .last_context_usage(&ctx.execution_process.id)
                 .is_some_and(|(used, window)| loop_mode::context_is_spent(used, window));
+        let repos =
+            WorkspaceRepo::find_repos_for_workspace(&self.db.pool, ctx.workspace.id).await?;
+        let group = repos
+            .first()
+            .and_then(|repo| Workspace::repo_group_of(&repo.display_name));
+
         let mut next_config = executor_config.clone();
-        let switched = loop_mode::LoopLadder::from_env()
+        let switched = loop_mode::LoopLadder::for_group(group.as_deref())
             .next(
                 &executor_config.executor.to_string(),
                 executor_config.variant.as_deref(),
@@ -1261,8 +1267,6 @@ impl LocalContainerService {
             .as_ref()
             .filter(|dir| !dir.is_empty())
             .cloned();
-        let repos =
-            WorkspaceRepo::find_repos_for_workspace(&self.db.pool, ctx.workspace.id).await?;
         let cleanup_action = self.cleanup_actions_for_repos(&repos);
 
         let resume_from = if fresh_session {

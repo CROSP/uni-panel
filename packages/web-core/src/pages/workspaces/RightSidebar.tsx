@@ -6,6 +6,8 @@ import { PreviewControlsContainer } from './PreviewControlsContainer';
 import { GitPanelContainer } from './GitPanelContainer';
 import { TerminalPanelContainer } from '@/shared/components/TerminalPanelContainer';
 import { WorkspaceNotesContainer } from './WorkspaceNotesContainer';
+import { PlanPanelContainer } from './PlanPanelContainer';
+import { useWorkspacePlan } from '@/shared/hooks/useWorkspacePlan';
 import { useDiffs } from '@/shared/stores/useWorkspaceDiffStore';
 import { ArrowsOutSimpleIcon } from '@phosphor-icons/react';
 import { useLogsPanel } from '@/shared/hooks/useLogsPanel';
@@ -72,6 +74,8 @@ export const RightSidebar = memo(function RightSidebar({
     PERSIST_KEYS.notesSection,
     false
   );
+  const [planExpanded] = usePersistedExpanded(PERSIST_KEYS.planSection, true);
+  const { data: plan } = useWorkspacePlan(selectedWorkspace?.id);
 
   const hasUpperContent =
     rightMainPanelMode === RIGHT_MAIN_PANEL_MODES.CHANGES ||
@@ -90,6 +94,14 @@ export const RightSidebar = memo(function RightSidebar({
 
   const sections: SectionDef[] = useMemo(() => {
     const result: SectionDef[] = [
+      {
+        title: 'Plan',
+        persistKey: PERSIST_KEYS.planSection,
+        visible: !!plan && plan.steps.length > 0,
+        expanded: planExpanded,
+        content: plan ? <PlanPanelContainer plan={plan} /> : null,
+        actions: [],
+      },
       {
         title: 'Git',
         persistKey: PERSIST_KEYS.gitPanelRepositories,
@@ -181,6 +193,8 @@ export const RightSidebar = memo(function RightSidebar({
     gitExpanded,
     terminalExpanded,
     notesExpanded,
+    planExpanded,
+    plan,
     changesExpanded,
     processesExpanded,
     devServerExpanded,

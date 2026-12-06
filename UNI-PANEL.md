@@ -22,6 +22,9 @@ Upstream remote is `upstream`. Keep the fork thin — only the files listed belo
 | D10 | the completion notification says how the loop ended | done, verified end-to-end |
 | D11 | model ladder: a spent agent hands the task to the next one | done, verified end-to-end |
 | D12 | plan first, then one commit per ticked box | done, verified end-to-end |
+| D13 | groups: work and side projects kept apart in the sidebar | done, verified end-to-end |
+| D14 | a group may name its own chain of agents | done, verified end-to-end |
+| D15 | the plan and its progress visible in the panel | done, verified end-to-end |
 
 Verified 2026-12-05: `cargo test -p executors loop_mode` 3 passed / 0 failed;
 `cargo build --bin server` exit 0 on `nightly-2026-08-01`; backend boots on :3001, logs
@@ -299,6 +302,41 @@ BUILD  loop 6/6   no commits
 ```
 
 Every box ticked, one commit each, and the run ended because the work was done.
+
+## D13–D15 — groups, per-group chains, and the plan in the panel
+
+Upstream's project filter in the workspace sidebar reads `allRemoteProjects`, which is a cloud
+feature: locally it offers exactly one option, "No project". Rather than resurrect the retired
+project entity, the group comes from where the repository already lives.
+
+`uni-import-repos.mjs` labels a repository with its path under the import root, so
+`products/pdfguru/pdfguru-fe` carries its group in its name. `Workspace::repo_group_of` takes the
+leading folder, `find_all_with_status` carries it as `repo_group`, and the sidebar builds its filter
+from the groups its own workspaces have. One label, no second entity to keep in step.
+
+`UNI_LOOP_LADDER_<GROUP>` then lets a group name its own chain — work repositories need not share
+one with side projects — falling back to `UNI_LOOP_LADDER`. The group is resolved from the
+workspace's first repository at the moment the next rung is chosen.
+
+`GET /workspaces/{id}/plan` parses the plan file into steps and a done count. It looks at the
+workspace root and one level down, which is where a repository's directory sits, and nowhere
+deeper: that would be somebody's own file rather than the plan this panel wrote. The sidebar shows
+it as a `Plan` section, re-reading every five seconds because the agent ticks boxes as it commits.
+
+Verified end-to-end on `grouped/beta-svc`, with a group ladder deliberately different from the
+global one (`UNI_LOOP_LADDER=CLAUDE_CODE/BUILD`,
+`UNI_LOOP_LADDER_GROUPED=CLAUDE_CODE/GRUNT,CLAUDE_CODE/POOL_BUILD`):
+
+```
+repo_group over the workspaces stream:  "grouped"
+moved from CLAUDE_CODE/GRUNT to CLAUDE_CODE/POOL_BUILD because the agent was spent
+moved from CLAUDE_CODE/POOL_BUILD to CLAUDE_CODE/GRUNT because the agent was spent
+GET /workspaces/{id}/plan  →  beta-svc/PLAN.md  2 / 2
+  [x] create `one.txt` containing the word one
+  [x] create `two.txt` containing the word two
+```
+
+The chain it walked is the group's, not the global one, which is the whole point of the override.
 
 ## D2 — auto-compact before context death
 

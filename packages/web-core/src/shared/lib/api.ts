@@ -16,6 +16,7 @@ import {
   GitBranch,
   Repo,
   RepoWithTargetBranch,
+  WorkspacePlan,
   UpdateRepo,
   SearchMode,
   SearchResult,
@@ -534,6 +535,11 @@ export const workspacesApi = {
   getRepos: async (workspaceId: string): Promise<RepoWithTargetBranch[]> => {
     const response = await makeRequest(`/api/workspaces/${workspaceId}/repos`);
     return handleApiResponse<RepoWithTargetBranch[]>(response);
+  },
+
+  getPlan: async (workspaceId: string): Promise<WorkspacePlan | null> => {
+    const response = await makeRequest(`/api/workspaces/${workspaceId}/plan`);
+    return handleApiResponse<WorkspacePlan | null>(response);
   },
 
   getFirstUserMessage: async (workspaceId: string): Promise<string | null> => {

@@ -60,6 +60,8 @@ pub struct WorkspaceWithStatus {
     pub workspace: Workspace,
     pub is_running: bool,
     pub is_errored: bool,
+    /// The folder its repository sits in, which is how work and side projects stay apart.
+    pub repo_group: Option<String>,
 }
 
 impl std::ops::Deref for WorkspaceWithStatus {
@@ -495,6 +497,17 @@ impl Workspace {
         }
     }
 
+    /// Repositories are labelled by their path, so the leading folder is the group they
+    /// belong to. A repository registered without one is simply ungrouped.
+    pub fn repo_group_of(label: &str) -> Option<String> {
+        let (group, rest) = label.split_once('/')?;
+        let group = group.trim();
+        if group.is_empty() || rest.trim().is_empty() {
+            return None;
+        }
+        Some(group.to_string())
+    }
+
     pub async fn find_all_with_status(
         pool: &SqlitePool,
         archived: Option<bool>,
@@ -533,7 +546,16 @@ impl Workspace {
                       AND ep.run_reason IN ('setupscript','cleanupscript','codingagent')
                     ORDER BY ep.created_at DESC
                     LIMIT 1
-                ) IN ('failed','killed') THEN 1 ELSE 0 END AS "is_errored!: i64"
+                ) IN ('failed','killed') THEN 1 ELSE 0 END AS "is_errored!: i64",
+
+                (
+                    SELECT r.display_name
+                    FROM workspace_repos wr
+                    JOIN repos r ON r.id = wr.repo_id
+                    WHERE wr.workspace_id = w.id
+                    ORDER BY wr.created_at
+                    LIMIT 1
+                ) AS "repo_label?"
 
             FROM workspaces w
             ORDER BY w.updated_at DESC"#
@@ -557,6 +579,7 @@ impl Workspace {
                     name: rec.name,
                     worktree_deleted: rec.worktree_deleted,
                 },
+                repo_group: rec.repo_label.as_deref().and_then(Self::repo_group_of),
                 is_running: rec.is_running != 0,
                 is_errored: rec.is_errored != 0,
             })
@@ -627,7 +650,16 @@ impl Workspace {
                       AND ep.run_reason IN ('setupscript','cleanupscript','codingagent')
                     ORDER BY ep.created_at DESC
                     LIMIT 1
-                ) IN ('failed','killed') THEN 1 ELSE 0 END AS "is_errored!: i64"
+                ) IN ('failed','killed') THEN 1 ELSE 0 END AS "is_errored!: i64",
+
+                (
+                    SELECT r.display_name
+                    FROM workspace_repos wr
+                    JOIN repos r ON r.id = wr.repo_id
+                    WHERE wr.workspace_id = w.id
+                    ORDER BY wr.created_at
+                    LIMIT 1
+                ) AS "repo_label?"
 
             FROM workspaces w
             WHERE w.id = $1"#,
@@ -654,6 +686,7 @@ impl Workspace {
                 name: rec.name,
                 worktree_deleted: rec.worktree_deleted,
             },
+            repo_group: rec.repo_label.as_deref().and_then(Self::repo_group_of),
             is_running: rec.is_running != 0,
             is_errored: rec.is_errored != 0,
         };
