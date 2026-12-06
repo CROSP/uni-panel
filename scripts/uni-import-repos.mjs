@@ -56,7 +56,7 @@ const known = new Set((body.data ?? body).map((r) => r.path ?? r.git_repo_path))
 let added = 0;
 for (const { path } of candidates) {
   if (known.has(path)) continue;
-  const name = relative(root, path).split(sep).slice(-2).join('/');
+  const name = relative(root, path).split(sep).join('/');
   if (dryRun) {
     console.log('would add', name, '→', path);
     added += 1;

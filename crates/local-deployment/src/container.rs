@@ -36,6 +36,7 @@ use executors::{
     executors::{CancellationToken, ExecutorExitResult, ExecutorExitSignal},
     logs::{NormalizedEntryType, utils::patch::extract_normalized_entry_from_patch},
     loop_mode::{self, LoopMode, LoopOutcome},
+    plan_first,
 };
 use futures::{FutureExt, TryStreamExt, stream::select};
 use git::GitService;
@@ -1213,11 +1214,16 @@ impl LocalContainerService {
             return Ok(LoopOutcome::Stopped { iterations, stop });
         }
 
+        // The planning round's prompt is an instruction to the planner, not the task.
         let task_prompt =
             processes
                 .iter()
                 .find_map(|process| match process.executor_action().ok()?.typ() {
-                    ExecutorActionType::CodingAgentInitialRequest(request) => {
+                    ExecutorActionType::CodingAgentInitialRequest(request)
+                        if !plan_first::is_plan_variant(
+                            request.executor_config.variant.as_deref(),
+                        ) =>
+                    {
                         Some(request.prompt.clone())
                     }
                     _ => None,

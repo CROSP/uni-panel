@@ -30,7 +30,6 @@ use executors::profile::ExecutorConfigs;
 use executors::{
     actions::{
         ExecutorAction, ExecutorActionType,
-        coding_agent_initial::CodingAgentInitialRequest,
         script::{ScriptContext, ScriptRequest, ScriptRequestLanguage},
     },
     executors::{ExecutorError, StandardCodingAgentExecutor},
@@ -42,6 +41,7 @@ use executors::{
         },
     },
     loop_mode::LoopOutcome,
+    plan_first,
     profile::{ExecutorConfig, ExecutorProfileId},
 };
 use futures::{StreamExt, future, stream::BoxStream};
@@ -1143,14 +1143,8 @@ pub trait ContainerService {
             .filter(|dir| !dir.is_empty())
             .cloned();
 
-        let coding_action = ExecutorAction::new(
-            ExecutorActionType::CodingAgentInitialRequest(CodingAgentInitialRequest {
-                prompt,
-                executor_config: executor_config.clone(),
-                working_dir,
-            }),
-            cleanup_action.map(Box::new),
-        );
+        let coding_action =
+            plan_first::opening_action(prompt, &executor_config, working_dir, cleanup_action);
 
         let execution_process = if all_parallel {
             // All parallel: start each setup independently, then start coding agent

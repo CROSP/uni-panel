@@ -21,8 +21,8 @@ pub const DEFAULT_CONTEXT_PERCENT: u32 = 80;
 const FOLLOW_UP_SUFFIX: &str = "_LOOP";
 const RALPH_SUFFIX: &str = "_RALPH";
 
-const DEFAULT_FOLLOW_UP_PROMPT: &str = "Continue the plan. Pick the single next unfinished unit of work, complete it, and commit it. If every item in the plan is already complete, make no commits and reply DONE.";
-const DEFAULT_RALPH_PROMPT: &str = "Read the plan and the current repository state. Pick the single next unfinished unit of work, complete it, and commit it. If every item in the plan is already complete, make no commits and reply DONE.";
+const DEFAULT_FOLLOW_UP_PROMPT: &str = "Continue {file}. Do the first unticked box, tick it in {file}, and commit both in one commit. If every box is already ticked, make no commits and reply DONE.";
+const DEFAULT_RALPH_PROMPT: &str = "Read {file} and the current repository state. Do the first unticked box, tick it in {file}, and commit both in one commit. If every box is already ticked, make no commits and reply DONE.";
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum LoopMode {
@@ -77,11 +77,12 @@ impl LoopMode {
     /// What an iteration is told to do. A fresh session has to be sent to the repository to
     /// find out where the work stands; a continued one watched itself get there.
     pub fn instruction(fresh_session: bool) -> String {
-        if fresh_session {
+        let instruction = if fresh_session {
             env_prompt("UNI_RALPH_PROMPT", DEFAULT_RALPH_PROMPT)
         } else {
             env_prompt("UNI_LOOP_PROMPT", DEFAULT_FOLLOW_UP_PROMPT)
-        }
+        };
+        instruction.replace("{file}", &crate::plan_first::plan_file())
     }
 
     /// A fresh session inherits no conversation, so it has to be told the task again.

@@ -21,6 +21,7 @@ Upstream remote is `upstream`. Keep the fork thin — only the files listed belo
 | D9 | resume an interrupted loop when the panel restarts | done, verified end-to-end |
 | D10 | the completion notification says how the loop ended | done, verified end-to-end |
 | D11 | model ladder: a spent agent hands the task to the next one | done, verified end-to-end |
+| D12 | plan first, then one commit per ticked box | done, verified end-to-end |
 
 Verified 2026-12-05: `cargo test -p executors loop_mode` 3 passed / 0 failed;
 `cargo build --bin server` exit 0 on `nightly-2026-08-01`; backend boots on :3001, logs
@@ -261,6 +262,43 @@ plan, not the handover. Codex does real work when it opens an untouched plan.
 
 Installed and therefore usable as rungs here: `claude`, `codex`, `amp`, `cursor-agent`, `opencode`.
 `gemini`, `droid`, `qwen` and `copilot` are not installed — naming them would produce a dead rung.
+
+## D12 — plan first
+
+Upstream retired its own task layer: every `/projects/*` route renders "Project functionality has
+been retired", there is no local `projects` or `tasks` route module, and `Task`/`Project` have no
+`create`. What is left is repo → workspace → agent. So a task has no plan unless one is made.
+
+A task now opens with two chained actions instead of one. `plan_first::opening_action` builds
+`PLAN → IMPLEMENT → cleanup` on the executor action list that already existed:
+
+1. the plan variant (opus by default) writes the plan file as a `- [ ]` checklist and commits it,
+   and is told to write no code;
+2. the variant the human picked implements it, one box per commit, ticking the box in the same
+   commit;
+3. the loop carries on from there, which is where the ladder and the ceilings already live.
+
+A prompt starting with `quick:` skips planning and runs the task verbatim. Planning is also skipped
+when the chosen agent has no plan variant, since planning on `DEFAULT` would silently run a
+different model than the tier was chosen for.
+
+The loop's "what was the task" lookup skips plan-phase processes, otherwise a later iteration would
+restate *write a plan* to an agent whose job is to implement one.
+
+Verified end-to-end on an empty repo, task "Add slugify() and truncate() to a new file strings.js,
+each with tests", started on `BUILD`:
+
+```
+GRUNT  plan       docs: add PLAN.md for slugify and truncate      (4 boxes)
+BUILD  implement  feat: add slugify() with tests                  [x] 1
+BUILD  loop 3/6   feat: slugify throws TypeError on non-string    [x] 2
+BUILD  loop 4/6   feat: add truncate() with tests                 [x] 3
+BUILD  loop 5/6   feat: validate truncate() arguments             [x] 4
+BUILD  loop 6/6   no commits
+✅ 'planfirst2' finished its plan after 6 iterations
+```
+
+Every box ticked, one commit each, and the run ended because the work was done.
 
 ## D2 — auto-compact before context death
 
