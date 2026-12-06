@@ -15,6 +15,8 @@ pub const DEFAULT_GAP_MINUTES: i64 = 30;
 pub const DEFAULT_MAX_RETRIES: u32 = 2;
 /// A day, so a night the panel slept through is resumed but last week's is left alone.
 pub const DEFAULT_RESUME_MINUTES: i64 = 1440;
+/// Moving down the ladder costs a fresh session, so the bar is "nearly full", not "full".
+pub const DEFAULT_CONTEXT_PERCENT: u32 = 80;
 
 const FOLLOW_UP_SUFFIX: &str = "_LOOP";
 const RALPH_SUFFIX: &str = "_RALPH";
@@ -72,20 +74,25 @@ impl LoopMode {
         matches!(self, Self::Ralph)
     }
 
-    pub fn prompt(&self) -> String {
-        match self {
-            Self::Off => String::new(),
-            Self::FollowUp => env_prompt("UNI_LOOP_PROMPT", DEFAULT_FOLLOW_UP_PROMPT),
-            Self::Ralph => env_prompt("UNI_RALPH_PROMPT", DEFAULT_RALPH_PROMPT),
+    /// What an iteration is told to do. A fresh session has to be sent to the repository to
+    /// find out where the work stands; a continued one watched itself get there.
+    pub fn instruction(fresh_session: bool) -> String {
+        if fresh_session {
+            env_prompt("UNI_RALPH_PROMPT", DEFAULT_RALPH_PROMPT)
+        } else {
+            env_prompt("UNI_LOOP_PROMPT", DEFAULT_FOLLOW_UP_PROMPT)
         }
     }
 
     /// A fresh session inherits no conversation, so it has to be told the task again.
     /// A continued session already has it.
-    pub fn compose_prompt(&self, task_prompt: Option<&str>) -> String {
-        let instruction = self.prompt();
+    pub fn compose_prompt(&self, task_prompt: Option<&str>, fresh_session: bool) -> String {
+        if matches!(self, Self::Off) {
+            return String::new();
+        }
+        let instruction = Self::instruction(fresh_session);
         match task_prompt.map(str::trim) {
-            Some(task) if self.starts_fresh_session() && !task.is_empty() => {
+            Some(task) if fresh_session && !task.is_empty() => {
                 format!("{task}\n\n---\n\n{instruction}")
             }
             _ => instruction,
@@ -222,6 +229,78 @@ impl LoopOutcome {
     }
 }
 
+/// One rung of the model ladder: which agent runs the next iteration.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct LoopRung {
+    pub executor: String,
+    pub variant: String,
+}
+
+/// The agents a task falls through, in order, as each one is spent.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct LoopLadder {
+    rungs: Vec<LoopRung>,
+}
+
+impl LoopLadder {
+    pub fn from_env() -> Self {
+        Self::parse(&env::var("UNI_LOOP_LADDER").unwrap_or_default())
+    }
+
+    pub fn parse(spec: &str) -> Self {
+        let rungs = spec
+            .split(',')
+            .filter_map(|entry| {
+                let entry = entry.trim();
+                if entry.is_empty() {
+                    return None;
+                }
+                let (executor, variant) = entry.split_once('/').unwrap_or((entry, "DEFAULT"));
+                Some(LoopRung {
+                    executor: executor.trim().to_ascii_uppercase(),
+                    variant: variant.trim().to_ascii_uppercase(),
+                })
+            })
+            .collect();
+        Self { rungs }
+    }
+
+    pub fn is_empty(&self) -> bool {
+        self.rungs.is_empty()
+    }
+
+    fn position(&self, executor: &str, variant: Option<&str>) -> Option<usize> {
+        let executor = executor.to_ascii_uppercase();
+        let variant = variant.unwrap_or("DEFAULT").to_ascii_uppercase();
+        self.rungs
+            .iter()
+            .position(|rung| rung.executor == executor && rung.variant == variant)
+    }
+
+    /// The agent for the next iteration: the current one while it still has room, the one
+    /// below it once it is spent. Wrapping is safe because every move starts a fresh session,
+    /// so the first rung comes back with an empty context window.
+    pub fn next(&self, executor: &str, variant: Option<&str>, spent: bool) -> Option<&LoopRung> {
+        if self.rungs.is_empty() || !spent {
+            return None;
+        }
+        let next = match self.position(executor, variant) {
+            Some(current) => (current + 1) % self.rungs.len(),
+            None => 0,
+        };
+        self.rungs.get(next)
+    }
+}
+
+/// Whether an agent that stopped this full should hand the task to the next one.
+pub fn context_is_spent(total_tokens: u32, context_window: u32) -> bool {
+    if context_window == 0 {
+        return false;
+    }
+    let percent = positive("UNI_LOOP_CONTEXT_PCT").unwrap_or(DEFAULT_CONTEXT_PERCENT);
+    u64::from(total_tokens) * 100 >= u64::from(context_window) * u64::from(percent)
+}
+
 /// How stale an interrupted loop may be and still be picked up when the panel restarts.
 pub fn resume_within_minutes() -> i64 {
     positive("UNI_LOOP_RESUME_MINUTES").unwrap_or(DEFAULT_RESUME_MINUTES)
@@ -288,21 +367,73 @@ mod tests {
 
     #[test]
     fn fresh_sessions_get_the_task_restated() {
-        let composed = LoopMode::Ralph.compose_prompt(Some("Migrate the ORM"));
+        let composed = LoopMode::Ralph.compose_prompt(Some("Migrate the ORM"), true);
         assert!(composed.starts_with("Migrate the ORM"));
-        assert!(composed.ends_with(&LoopMode::Ralph.prompt()));
+        assert!(composed.ends_with(&LoopMode::instruction(true)));
+
+        // A continued session already has the task; one handed to another agent does not.
+        assert_eq!(
+            LoopMode::FollowUp.compose_prompt(Some("Migrate the ORM"), false),
+            LoopMode::instruction(false)
+        );
+        let handed_over = LoopMode::FollowUp.compose_prompt(Some("Migrate the ORM"), true);
+        assert!(handed_over.starts_with("Migrate the ORM"));
+        assert!(
+            handed_over.ends_with(&LoopMode::instruction(true)),
+            "an agent with no memory is told to read the repo, not to continue"
+        );
+        assert_ne!(LoopMode::instruction(true), LoopMode::instruction(false));
 
         assert_eq!(
-            LoopMode::FollowUp.compose_prompt(Some("Migrate the ORM")),
-            LoopMode::FollowUp.prompt()
+            LoopMode::Ralph.compose_prompt(Some("   "), true),
+            LoopMode::instruction(true)
         );
         assert_eq!(
-            LoopMode::Ralph.compose_prompt(Some("   ")),
-            LoopMode::Ralph.prompt()
+            LoopMode::Ralph.compose_prompt(None, true),
+            LoopMode::instruction(true)
         );
+    }
+
+    #[test]
+    fn a_spent_agent_hands_the_task_to_the_next_one() {
+        let ladder = LoopLadder::parse("CLAUDE_CODE/POOL_BUILD, CODEX, cursor_agent/default");
+        assert!(!ladder.is_empty());
+
+        // Still has room: stay put.
         assert_eq!(
-            LoopMode::Ralph.compose_prompt(None),
-            LoopMode::Ralph.prompt()
+            ladder.next("CLAUDE_CODE", Some("POOL_BUILD"), false),
+            None,
+            "an agent with room keeps the task"
+        );
+
+        let next = ladder
+            .next("CLAUDE_CODE", Some("POOL_BUILD"), true)
+            .unwrap();
+        assert_eq!(next.executor, "CODEX");
+        assert_eq!(next.variant, "DEFAULT");
+
+        // Past the last rung it wraps, because every move starts a fresh session.
+        let wrapped = ladder.next("CURSOR_AGENT", Some("DEFAULT"), true).unwrap();
+        assert_eq!(wrapped.executor, "CLAUDE_CODE");
+
+        // A variant that is not on the ladder enters at the top.
+        let entered = ladder
+            .next("CLAUDE_CODE", Some("BUILD_LOOP"), true)
+            .unwrap();
+        assert_eq!(entered.executor, "CLAUDE_CODE");
+        assert_eq!(entered.variant, "POOL_BUILD");
+
+        assert_eq!(LoopLadder::parse("  ,  ").next("CODEX", None, true), None);
+    }
+
+    #[test]
+    fn a_nearly_full_window_counts_as_spent() {
+        // Default ceiling is 80%.
+        assert!(context_is_spent(160_000, 200_000));
+        assert!(!context_is_spent(159_000, 200_000));
+        assert!(
+            !context_is_spent(100, 0),
+            "an unknown window is not a reason to move"
         );
     }
 

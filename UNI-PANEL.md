@@ -20,6 +20,7 @@ Upstream remote is `upstream`. Keep the fork thin — only the files listed belo
 | D8 | retry a crashed iteration instead of ending the run | done, verified end-to-end |
 | D9 | resume an interrupted loop when the panel restarts | done, verified end-to-end |
 | D10 | the completion notification says how the loop ended | done, verified end-to-end |
+| D11 | model ladder: a spent agent hands the task to the next one | done, verified end-to-end |
 
 Verified 2026-12-05: `cargo test -p executors loop_mode` 3 passed / 0 failed;
 `cargo build --bin server` exit 0 on `nightly-2026-08-01`; backend boots on :3001, logs
@@ -213,6 +214,53 @@ both collapse into the commit gate.
 `UNI_LOOP_DEFAULT=ralph|loop` makes every task loop without naming a `_LOOP` variant. Safe by
 construction: a run that commits nothing never reaches `try_start_loop_iteration` at all
 (`container.rs`, `should_start_next` finalizes first), so a question-answering task cannot loop.
+
+## D11 — the model ladder
+
+One task, many agents. `UNI_LOOP_LADDER` is an ordered list of `EXECUTOR/VARIANT` rungs; when the
+agent that just ran is **spent**, the next iteration goes to the next rung.
+
+```
+UNI_LOOP_LADDER=CLAUDE_CODE/POOL_BUILD,CLAUDE_CODE/BUILD,CODEX/DEFAULT,CURSOR_AGENT/DEFAULT
+```
+
+Spent means one of two things, both already known at the end of an iteration: the process failed,
+or it stopped with at least `UNI_LOOP_CONTEXT_PCT` (default 80) of its window used. The second
+number comes from the `TokenUsageInfo` entry the agents already emit into the log stream, read off
+the live `MsgStore` the same way the turn summary is — no new table, no log parsing subsystem.
+
+**No agent can resume another one's session, so changing rung starts a fresh one**, and a fresh
+session is handed the original task again followed by the read-the-repo instruction. That is why
+the ladder answers the context problem rather than working around it: a full window is not
+compacted, it is replaced by an empty one belonging to a different agent. Wrapping past the last
+rung is therefore safe — the first rung comes back empty.
+
+Two details that are easy to get wrong:
+
+- The loop's mode comes from the variant the human first chose, not the rung currently running.
+  Otherwise landing on `CODEX/DEFAULT` — a name with no `_LOOP` suffix — would end the loop.
+- The instruction depends on whether the session is fresh, not on the mode. An agent inheriting a
+  task mid-flight has no memory of it, so it gets the Ralph wording even in `_LOOP` mode.
+
+Verified end-to-end (`UNI_LOOP_CONTEXT_PCT=1` to force a move every iteration):
+
+```
+iteration 1  CLAUDE_CODE/GRUNT   feat: create alpha.txt
+             moved from CLAUDE_CODE/GRUNT to CLAUDE_CODE/BUILD because the agent was spent
+iteration 2  CLAUDE_CODE/BUILD   feat: create beta.txt
+             moved from CLAUDE_CODE/BUILD to CLAUDE_CODE/GRUNT because the agent was spent
+iteration 3  CLAUDE_CODE/GRUNT   plan complete, no commits
+✅ 'ladder4' finished its plan after 3 iterations
+```
+
+Cross-agent handover to Codex was verified at the wiring level: the action Codex receives as rung 2
+is byte-identical in shape to one from a task opened on Codex directly (same request type, executor,
+variant and working dir). Codex then committed nothing — but a control run where **Codex opened** a
+half-finished plan committed nothing either, so that is Codex's own behaviour on a partially ticked
+plan, not the handover. Codex does real work when it opens an untouched plan.
+
+Installed and therefore usable as rungs here: `claude`, `codex`, `amp`, `cursor-agent`, `opencode`.
+`gemini`, `droid`, `qwen` and `copilot` are not installed — naming them would produce a dead rung.
 
 ## D2 — auto-compact before context death
 

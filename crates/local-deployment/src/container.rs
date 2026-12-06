@@ -914,6 +914,25 @@ impl LocalContainerService {
             .map_err(|e| ContainerError::Other(anyhow!("{e}")))
     }
 
+    /// How full the agent's context was when it stopped. Read from the live log store, which
+    /// outlives this call: it is drained only once finalization is done.
+    fn last_context_usage(&self, exec_id: &Uuid) -> Option<(u32, u32)> {
+        let msg_stores = self.msg_stores.try_read().ok()?;
+        let msg_store = msg_stores.get(exec_id)?;
+        msg_store.get_history().iter().rev().find_map(|msg| {
+            let LogMsg::JsonPatch(patch) = msg else {
+                return None;
+            };
+            let (_, entry) = extract_normalized_entry_from_patch(patch)?;
+            match entry.entry_type {
+                NormalizedEntryType::TokenUsageInfo(usage) => {
+                    Some((usage.total_tokens, usage.model_context_window))
+                }
+                _ => None,
+            }
+        })
+    }
+
     /// Extract the last assistant message from the MsgStore history
     fn extract_last_assistant_message(&self, exec_id: &Uuid) -> Option<String> {
         // Get the MsgStore for this execution
@@ -1150,19 +1169,35 @@ impl LocalContainerService {
             _ => return Ok(LoopOutcome::NotLooping),
         };
 
-        let mode = LoopMode::from_variant(executor_config.variant.as_deref()).or_env_default();
+        let processes =
+            ExecutionProcess::find_by_session_id(&self.db.pool, ctx.session.id, false).await?;
+        // Processes arrive oldest first, so this is the variant the human actually chose.
+        // Later iterations may be running a different agent entirely.
+        let opening_variant =
+            processes
+                .iter()
+                .find_map(|process| match process.executor_action().ok()?.typ() {
+                    ExecutorActionType::CodingAgentInitialRequest(request) => {
+                        Some(request.executor_config.variant.clone()?)
+                    }
+                    _ => None,
+                });
+        let mode = LoopMode::from_variant(
+            opening_variant
+                .as_deref()
+                .or(executor_config.variant.as_deref()),
+        )
+        .or_env_default();
         if !mode.is_enabled() {
             return Ok(LoopOutcome::NotLooping);
         }
 
-        let processes =
-            ExecutionProcess::find_by_session_id(&self.db.pool, ctx.session.id, false).await?;
         let agent_runs: Vec<_> = processes
             .iter()
             .filter(|process| matches!(process.run_reason, ExecutionProcessRunReason::CodingAgent))
             .collect();
         let iterations = agent_runs.len() as u32;
-        // Processes arrive oldest first, which is the order the streak is measured in.
+        // Oldest first, which is the order the streak is measured in.
         let runs: Vec<_> = agent_runs
             .iter()
             .map(|process| loop_mode::AgentRun {
@@ -1178,7 +1213,6 @@ impl LocalContainerService {
             return Ok(LoopOutcome::Stopped { iterations, stop });
         }
 
-        // Processes arrive oldest first, so this is the prompt that opened the task.
         let task_prompt =
             processes
                 .iter()
@@ -1189,7 +1223,32 @@ impl LocalContainerService {
                     _ => None,
                 });
 
-        let prompt = mode.compose_prompt(task_prompt.as_deref());
+        // An agent that crashed or stopped with a nearly full window has nothing left to give
+        // this task, so the next iteration goes to the next agent on the ladder.
+        let spent = matches!(ctx.execution_process.status, ExecutionProcessStatus::Failed)
+            || self
+                .last_context_usage(&ctx.execution_process.id)
+                .is_some_and(|(used, window)| loop_mode::context_is_spent(used, window));
+        let mut next_config = executor_config.clone();
+        let switched = loop_mode::LoopLadder::from_env()
+            .next(
+                &executor_config.executor.to_string(),
+                executor_config.variant.as_deref(),
+                spent,
+            )
+            .map(|rung| {
+                next_config.executor = rung.executor.clone().into();
+                next_config.variant = Some(rung.variant.clone());
+                // These name settings of the agent being left behind.
+                next_config.model_id = None;
+                next_config.agent_id = None;
+                next_config.reasoning_id = None;
+            })
+            .is_some();
+
+        // No agent can resume another one's session, so changing rung starts a fresh one.
+        let fresh_session = mode.starts_fresh_session() || switched;
+        let prompt = mode.compose_prompt(task_prompt.as_deref(), fresh_session);
         let working_dir = ctx
             .session
             .agent_working_dir
@@ -1200,7 +1259,7 @@ impl LocalContainerService {
             WorkspaceRepo::find_repos_for_workspace(&self.db.pool, ctx.workspace.id).await?;
         let cleanup_action = self.cleanup_actions_for_repos(&repos);
 
-        let resume_from = if mode.starts_fresh_session() {
+        let resume_from = if fresh_session {
             None
         } else {
             CodingAgentTurn::find_latest_session_info(&self.db.pool, ctx.session.id).await?
@@ -1211,13 +1270,13 @@ impl LocalContainerService {
                 prompt,
                 session_id: info.session_id,
                 reset_to_message_id: None,
-                executor_config: executor_config.clone(),
+                executor_config: next_config.clone(),
                 working_dir,
             })
         } else {
             ExecutorActionType::CodingAgentInitialRequest(CodingAgentInitialRequest {
                 prompt,
-                executor_config: executor_config.clone(),
+                executor_config: next_config.clone(),
                 working_dir,
             })
         };
@@ -1233,12 +1292,31 @@ impl LocalContainerService {
         .await?;
 
         tracing::info!(
-            "Started {:?} loop iteration {}/{} for session {}",
+            "Started {:?} loop iteration {}/{} on {}/{} for session {}",
             mode,
             iterations + 1,
             limits.iterations,
+            next_config.executor,
+            next_config.variant.as_deref().unwrap_or("DEFAULT"),
             ctx.session.id
         );
+        if switched {
+            // The session names one agent, and from here on it is this one.
+            Session::update_executor(
+                &self.db.pool,
+                ctx.session.id,
+                &next_config.executor.to_string(),
+            )
+            .await?;
+            tracing::info!(
+                "Loop for session {} moved from {}/{} to {}/{} because the agent was spent",
+                ctx.session.id,
+                executor_config.executor,
+                executor_config.variant.as_deref().unwrap_or("DEFAULT"),
+                next_config.executor,
+                next_config.variant.as_deref().unwrap_or("DEFAULT")
+            );
+        }
         Ok(LoopOutcome::Running)
     }
 
