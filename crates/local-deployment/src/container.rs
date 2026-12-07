@@ -1237,12 +1237,13 @@ impl LocalContainerService {
                 .is_some_and(|(used, window)| loop_mode::context_is_spent(used, window));
         let repos =
             WorkspaceRepo::find_repos_for_workspace(&self.db.pool, ctx.workspace.id).await?;
-        let group = repos
+        let (environment, project) = repos
             .first()
-            .and_then(|repo| Workspace::repo_group_of(&repo.display_name));
+            .map(|repo| Workspace::repo_env_project(&repo.display_name))
+            .unwrap_or((None, None));
 
         let mut next_config = executor_config.clone();
-        let switched = loop_mode::LoopLadder::for_group(group.as_deref())
+        let switched = loop_mode::LoopLadder::for_scope(environment.as_deref(), project.as_deref())
             .next(
                 &executor_config.executor.to_string(),
                 executor_config.variant.as_deref(),

@@ -246,6 +246,7 @@ export const PERSIST_KEYS = {
   // Notes panel section
   notesSection: 'notes-section',
   planSection: 'plan-section',
+  workspacesSidebarProjectLayout: 'workspaces-sidebar-project-layout',
   // GitHub comments toggle
   showGitHubComments: 'show-github-comments',
   // Panel sizes
@@ -278,6 +279,7 @@ export type PersistKey =
   | typeof PERSIST_KEYS.terminalSection
   | typeof PERSIST_KEYS.notesSection
   | typeof PERSIST_KEYS.planSection
+  | typeof PERSIST_KEYS.workspacesSidebarProjectLayout
   | typeof PERSIST_KEYS.showGitHubComments
   | typeof PERSIST_KEYS.rightMainPanel
   | typeof PERSIST_KEYS.rightPanelprocesses

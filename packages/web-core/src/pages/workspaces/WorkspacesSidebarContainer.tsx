@@ -50,7 +50,7 @@ import {
 } from '@phosphor-icons/react';
 import { useRemoteCloudHostsAppBarModel } from '@/shared/hooks/useRemoteCloudHosts';
 
-export type WorkspaceLayoutMode = 'flat' | 'accordion';
+export type WorkspaceLayoutMode = 'flat' | 'accordion' | 'projects';
 
 // Fixed UUID for the universal workspace draft (same as in useCreateModeState.ts)
 const DRAFT_WORKSPACE_ID = '00000000-0000-0000-0000-000000000001';
@@ -280,16 +280,34 @@ export function WorkspacesSidebarContainer({
     PERSIST_KEYS.workspacesSidebarAccordionLayout,
     true
   );
+  const [isProjectLayout, setProjectLayout] = usePersistedExpanded(
+    PERSIST_KEYS.workspacesSidebarProjectLayout,
+    true
+  );
   const [isSortDialogOpen, setIsSortDialogOpen] = useState(false);
   const [isFilterDialogOpen, setIsFilterDialogOpen] = useState(false);
   const { t } = useTranslation('common');
   const sortDialogTitle = t('kanban.workspaceSidebar.sortButtonTitle');
   const filterDialogTitle = t('kanban.workspaceSidebar.filterButtonTitle');
 
-  const layoutMode: WorkspaceLayoutMode = isAccordionLayout
-    ? 'accordion'
-    : 'flat';
-  const toggleLayoutMode = () => setAccordionLayout(!isAccordionLayout);
+  const layoutMode: WorkspaceLayoutMode = isProjectLayout
+    ? 'projects'
+    : isAccordionLayout
+      ? 'accordion'
+      : 'flat';
+  // One button cycles the three views: by project, by state, then the plain list.
+  const toggleLayoutMode = () => {
+    if (isProjectLayout) {
+      setProjectLayout(false);
+      setAccordionLayout(true);
+      return;
+    }
+    if (isAccordionLayout) {
+      setAccordionLayout(false);
+      return;
+    }
+    setProjectLayout(true);
+  };
 
   // Workspace sidebar filters + sort
   const workspaceFilters = useUiPreferencesStore((s) => s.workspaceFilters);
@@ -314,8 +332,8 @@ export function WorkspacesSidebarContainer({
     const groups = new Set<string>();
     let hasUngrouped = false;
     for (const ws of [...activeWorkspaces, ...archivedWorkspaces]) {
-      if (ws.repoGroup) {
-        groups.add(ws.repoGroup);
+      if (ws.environment) {
+        groups.add(ws.environment);
       } else {
         hasUngrouped = true;
       }
@@ -359,7 +377,7 @@ export function WorkspacesSidebarContainer({
     let result = activeWorkspaces;
 
     result = result.filter((ws) =>
-      matchesGroup(workspaceFilters.projectIds, ws.repoGroup)
+      matchesGroup(workspaceFilters.projectIds, ws.environment)
     );
 
     // PR filter
@@ -385,7 +403,7 @@ export function WorkspacesSidebarContainer({
     let result = archivedWorkspaces;
 
     result = result.filter((ws) =>
-      matchesGroup(workspaceFilters.projectIds, ws.repoGroup)
+      matchesGroup(workspaceFilters.projectIds, ws.environment)
     );
 
     if (workspaceFilters.prFilter === 'has_pr') {

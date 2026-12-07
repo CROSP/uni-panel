@@ -266,14 +266,21 @@ impl LoopLadder {
         Self { rungs }
     }
 
-    /// A group may name its own ladder, so work repositories need not share a chain of
-    /// agents with side projects.
-    pub fn for_group(group: Option<&str>) -> Self {
-        group
-            .map(group_env_key)
-            .and_then(|key| env::var(key).ok())
+    /// A project may name its own ladder, an environment may name one for everything in it,
+    /// and `UNI_LOOP_LADDER` covers the rest. The most specific one that exists wins.
+    pub fn for_scope(environment: Option<&str>, project: Option<&str>) -> Self {
+        let mut keys = Vec::new();
+        if let (Some(environment), Some(project)) = (environment, project) {
+            keys.push(ladder_key(&[environment, project]));
+        }
+        if let Some(environment) = environment {
+            keys.push(ladder_key(&[environment]));
+        }
+
+        keys.into_iter()
+            .filter_map(|key| env::var(key).ok())
             .map(|spec| Self::parse(&spec))
-            .filter(|ladder| !ladder.is_empty())
+            .find(|ladder| !ladder.is_empty())
             .unwrap_or_else(Self::from_env)
     }
 
@@ -304,17 +311,22 @@ impl LoopLadder {
     }
 }
 
-fn group_env_key(group: &str) -> String {
-    let suffix: String = group
-        .chars()
-        .map(|c| {
-            if c.is_ascii_alphanumeric() {
-                c.to_ascii_uppercase()
-            } else {
-                '_'
-            }
+fn ladder_key(scope: &[&str]) -> String {
+    let suffix = scope
+        .iter()
+        .map(|part| {
+            part.chars()
+                .map(|c| {
+                    if c.is_ascii_alphanumeric() {
+                        c.to_ascii_uppercase()
+                    } else {
+                        '_'
+                    }
+                })
+                .collect::<String>()
         })
-        .collect();
+        .collect::<Vec<_>>()
+        .join("_");
     format!("UNI_LOOP_LADDER_{suffix}")
 }
 
@@ -453,10 +465,13 @@ mod tests {
     }
 
     #[test]
-    fn a_group_names_its_own_ladder() {
-        assert_eq!(group_env_key("products"), "UNI_LOOP_LADDER_PRODUCTS");
-        assert_eq!(group_env_key("my pets"), "UNI_LOOP_LADDER_MY_PETS");
-        assert_eq!(group_env_key("Temp"), "UNI_LOOP_LADDER_TEMP");
+    fn a_project_or_an_environment_names_its_own_ladder() {
+        assert_eq!(ladder_key(&["work"]), "UNI_LOOP_LADDER_WORK");
+        assert_eq!(
+            ladder_key(&["work", "pdfguru"]),
+            "UNI_LOOP_LADDER_WORK_PDFGURU"
+        );
+        assert_eq!(ladder_key(&["my pets"]), "UNI_LOOP_LADDER_MY_PETS");
     }
 
     #[test]

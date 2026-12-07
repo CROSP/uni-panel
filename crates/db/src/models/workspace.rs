@@ -60,8 +60,8 @@ pub struct WorkspaceWithStatus {
     pub workspace: Workspace,
     pub is_running: bool,
     pub is_errored: bool,
-    /// The folder its repository sits in, which is how work and side projects stay apart.
-    pub repo_group: Option<String>,
+    /// The repository's label, `environment/project/repo`, which is the whole hierarchy.
+    pub repo_label: Option<String>,
 }
 
 impl std::ops::Deref for WorkspaceWithStatus {
@@ -497,15 +497,18 @@ impl Workspace {
         }
     }
 
-    /// Repositories are labelled by their path, so the leading folder is the group they
-    /// belong to. A repository registered without one is simply ungrouped.
-    pub fn repo_group_of(label: &str) -> Option<String> {
-        let (group, rest) = label.split_once('/')?;
-        let group = group.trim();
-        if group.is_empty() || rest.trim().is_empty() {
-            return None;
+    /// A repository is labelled `environment/project/repo`, or `environment/repo` when it is
+    /// a project of its own. Anything shorter is unfiled and belongs to neither.
+    pub fn repo_env_project(label: &str) -> (Option<String>, Option<String>) {
+        let parts: Vec<&str> = label
+            .split('/')
+            .map(str::trim)
+            .filter(|part| !part.is_empty())
+            .collect();
+        match parts.as_slice() {
+            [env, project, ..] => (Some((*env).to_string()), Some((*project).to_string())),
+            _ => (None, None),
         }
-        Some(group.to_string())
     }
 
     pub async fn find_all_with_status(
@@ -579,7 +582,7 @@ impl Workspace {
                     name: rec.name,
                     worktree_deleted: rec.worktree_deleted,
                 },
-                repo_group: rec.repo_label.as_deref().and_then(Self::repo_group_of),
+                repo_label: rec.repo_label.clone(),
                 is_running: rec.is_running != 0,
                 is_errored: rec.is_errored != 0,
             })
@@ -686,7 +689,7 @@ impl Workspace {
                 name: rec.name,
                 worktree_deleted: rec.worktree_deleted,
             },
-            repo_group: rec.repo_label.as_deref().and_then(Self::repo_group_of),
+            repo_label: rec.repo_label.clone(),
             is_running: rec.is_running != 0,
             is_errored: rec.is_errored != 0,
         };

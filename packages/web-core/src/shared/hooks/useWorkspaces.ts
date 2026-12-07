@@ -16,7 +16,9 @@ export interface SidebarWorkspace {
   id: string;
   name: string;
   branch: string;
-  repoGroup?: string;
+  repoLabel?: string;
+  environment?: string;
+  project?: string;
   createdAt: string;
   updatedAt: string;
   description: string;
@@ -53,6 +55,19 @@ type WorkspacesState = {
 };
 
 // Transform WorkspaceWithStatus to SidebarWorkspace, optionally merging summary data
+/// A repository is labelled `environment/project/repo`, or `environment/repo` when it is a
+/// project of its own. Anything shorter is unfiled.
+function placeOf(label: string | null): {
+  environment?: string;
+  project?: string;
+} {
+  const parts = (label ?? '')
+    .split('/')
+    .map((part) => part.trim())
+    .filter(Boolean);
+  return parts.length >= 2 ? { environment: parts[0], project: parts[1] } : {};
+}
+
 function toSidebarWorkspace(
   ws: WorkspaceWithStatus,
   summary?: WorkspaceSummary
@@ -61,7 +76,8 @@ function toSidebarWorkspace(
     id: ws.id,
     name: ws.name ?? ws.branch, // Use name if available, fallback to branch
     branch: ws.branch,
-    repoGroup: ws.repo_group ?? undefined,
+    repoLabel: ws.repo_label ?? undefined,
+    ...placeOf(ws.repo_label),
     createdAt: ws.created_at,
     updatedAt: ws.updated_at,
     description: '',

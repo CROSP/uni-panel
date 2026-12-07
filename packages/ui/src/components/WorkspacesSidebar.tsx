@@ -17,11 +17,13 @@ import {
   type SectionAction,
 } from './CollapsibleSectionHeader';
 
-export type WorkspaceLayoutMode = 'flat' | 'accordion';
+export type WorkspaceLayoutMode = 'flat' | 'accordion' | 'projects';
 
 export interface WorkspacesSidebarWorkspace {
   id: string;
   name: string;
+  environment?: string;
+  project?: string;
   filesChanged?: number;
   linesAdded?: number;
   linesRemoved?: number;
@@ -40,6 +42,8 @@ export interface WorkspacesSidebarPersistKeys {
   notRunning: string;
   running: string;
 }
+
+const UNFILED = 'unfiled';
 
 const DEFAULT_PERSIST_KEYS: WorkspacesSidebarPersistKeys = {
   raisedHand: 'workspaces-sidebar-raised-hand',
@@ -214,6 +218,25 @@ export function WorkspacesSidebar({
     }
   };
 
+  // environment -> project -> workspaces, in the order the sort already put them
+  const environments = useMemo(() => {
+    const tree = new Map<string, Map<string, WorkspacesSidebarWorkspace[]>>();
+    for (const workspace of workspaces) {
+      const environment = workspace.environment ?? UNFILED;
+      const project = workspace.project ?? workspace.name;
+      const projects = tree.get(environment) ?? new Map();
+      projects.set(project, [...(projects.get(project) ?? []), workspace]);
+      tree.set(environment, projects);
+    }
+    return Array.from(tree.entries()).map(([environment, projects]) => ({
+      environment,
+      projects: Array.from(projects.entries()).map(([project, items]) => ({
+        project,
+        items,
+      })),
+    }));
+  }, [workspaces]);
+
   // Categorize workspaces for accordion layout
   const { raisedHandWorkspaces, idleWorkspaces, runningWorkspaces } =
     useMemo(() => {
@@ -236,7 +259,7 @@ export function WorkspacesSidebar({
     {
       icon: StackIcon,
       onClick: () => onToggleLayoutMode?.(),
-      isActive: layoutMode === 'accordion',
+      isActive: layoutMode !== 'flat',
     },
     {
       icon: PlusIcon,
@@ -354,6 +377,52 @@ export function WorkspacesSidebar({
                   onOpenWorkspaceActions={handleOpenWorkspaceActions}
                   onClick={() => onSelectWorkspace(workspace.id)}
                 />
+              ))
+            )}
+          </div>
+        ) : layoutMode === 'projects' ? (
+          /* environment -> project -> tasks */
+          <div className="flex flex-col gap-base">
+            {draftTitle && (
+              <WorkspaceSummary
+                name={draftTitle}
+                isActive={isCreateMode}
+                isDraft={true}
+                onClick={onSelectCreate}
+              />
+            )}
+            {environments.length === 0 ? (
+              <span className="text-sm text-low opacity-60 pl-base">
+                {t('common:workspaces.noWorkspaces')}
+              </span>
+            ) : (
+              environments.map(({ environment, projects }) => (
+                <CollapsibleSectionHeader
+                  key={environment}
+                  title={environment}
+                  persistKey={`workspaces-env-${environment}`}
+                  defaultExpanded={true}
+                >
+                  <div className="flex flex-col gap-half py-half pl-base">
+                    {projects.map(({ project, items }) => (
+                      <CollapsibleSectionHeader
+                        key={project}
+                        title={`${project} (${items.length})`}
+                        persistKey={`workspaces-project-${environment}-${project}`}
+                        defaultExpanded={true}
+                      >
+                        <div className="flex flex-col gap-base py-half">
+                          <WorkspaceList
+                            workspaces={items}
+                            selectedWorkspaceId={selectedWorkspaceId}
+                            onSelectWorkspace={onSelectWorkspace}
+                            onOpenWorkspaceActions={handleOpenWorkspaceActions}
+                          />
+                        </div>
+                      </CollapsibleSectionHeader>
+                    ))}
+                  </div>
+                </CollapsibleSectionHeader>
               ))
             )}
           </div>

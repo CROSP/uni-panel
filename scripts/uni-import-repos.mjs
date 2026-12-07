@@ -19,6 +19,32 @@ const arg = (name, fallback) => {
   return i === -1 ? fallback : process.argv[i + 1];
 };
 
+// Which top-level folder belongs to which environment. A folder listed here is replaced by
+// its environment, so `products/pdfguru/pdfguru-fe` is labelled `work/pdfguru/pdfguru-fe`:
+// environment, then project, then repository. Pass --env to change it.
+const DEFAULT_ENVS = {
+  products: 'work',
+  services: 'work',
+  shared: 'work',
+  Temp: 'personal',
+  Tools: 'personal',
+  sandbox: 'personal',
+};
+
+function readEnvs() {
+  const pairs = process.argv
+    .map((value, i) => (value === '--env' ? process.argv[i + 1] : null))
+    .filter(Boolean);
+  if (pairs.length === 0) return DEFAULT_ENVS;
+  return Object.fromEntries(
+    pairs.flatMap((pair) => {
+      const [env, folders] = pair.split('=');
+      return (folders ?? '').split(',').map((folder) => [folder.trim(), env.trim()]);
+    })
+  );
+}
+
+const envs = readEnvs();
 const root = arg('root', join(homedir(), 'Development'));
 const days = Number(arg('days', 14));
 const port = arg('port', process.env.BACKEND_PORT ?? '3001');
@@ -56,7 +82,11 @@ const known = new Set((body.data ?? body).map((r) => r.path ?? r.git_repo_path))
 let added = 0;
 for (const { path } of candidates) {
   if (known.has(path)) continue;
-  const name = relative(root, path).split(sep).join('/');
+  const parts = relative(root, path).split(sep);
+  const environment = envs[parts[0]];
+  const name = environment
+    ? [environment, ...(parts.slice(1).length ? parts.slice(1) : [parts[0]])].join('/')
+    : parts.join('/');
   if (dryRun) {
     console.log('would add', name, '→', path);
     added += 1;
