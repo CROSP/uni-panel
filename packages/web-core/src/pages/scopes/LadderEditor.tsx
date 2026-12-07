@@ -67,8 +67,15 @@ export function LadderEditor({
               </SelectTrigger>
               <SelectContent>
                 {agents.map((agent) => (
-                  <SelectItem key={agent.executor} value={agent.executor}>
+                  <SelectItem
+                    key={agent.executor}
+                    value={agent.executor}
+                    disabled={!agent.runnable}
+                  >
                     {agent.executor}
+                    {!agent.runnable && (
+                      <span className="text-low"> · not installed</span>
+                    )}
                   </SelectItem>
                 ))}
               </SelectContent>
@@ -105,7 +112,8 @@ export function LadderEditor({
           variant="outline"
           size="sm"
           onClick={() => {
-            const executor = agents[0]?.executor ?? 'CLAUDE_CODE';
+            const executor =
+              agents.find((agent) => agent.runnable)?.executor ?? 'CLAUDE_CODE';
             onChange([
               ...effective,
               {
@@ -124,7 +132,11 @@ export function LadderEditor({
             Inherit instead
           </Button>
         )}
-        {isInherited && <span className="text-xs text-low">Inherited</span>}
+        {isInherited && (
+          <span className="text-xs text-low">
+            Inherited — editing starts a chain of this level&apos;s own
+          </span>
+        )}
       </div>
     </div>
   );

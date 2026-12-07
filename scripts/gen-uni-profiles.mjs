@@ -23,6 +23,9 @@ const profiles = {
       PLAN: claude({ plan: true, model: 'opus', effort: 'xhigh' }),
       BUILD: claude({ model: 'sonnet', effort: 'high', dangerously_skip_permissions: true }),
       GRUNT: claude({ model: 'haiku', effort: 'medium', dangerously_skip_permissions: true }),
+      // What `ct` runs: opus through the account pool. The daily driver, so it is here too.
+      POOL: pool({ model: 'opus', effort: 'high', dangerously_skip_permissions: true }),
+      POOL_PLAN: pool({ plan: true, model: 'opus', effort: 'xhigh' }),
       POOL_BUILD: pool({ model: 'sonnet', effort: 'high', dangerously_skip_permissions: true }),
       POOL_GRUNT: pool({ model: 'haiku', effort: 'medium', dangerously_skip_permissions: true }),
       // _LOOP keeps one session and leans on auto-compaction; _RALPH starts fresh each tick.
@@ -31,6 +34,8 @@ const profiles = {
       GRUNT_RALPH: claude({ model: 'haiku', effort: 'medium', dangerously_skip_permissions: true }),
       POOL_BUILD_LOOP: pool({ model: 'sonnet', effort: 'high', dangerously_skip_permissions: true }),
       POOL_BUILD_RALPH: pool({ model: 'sonnet', effort: 'high', dangerously_skip_permissions: true }),
+      POOL_LOOP: pool({ model: 'opus', effort: 'high', dangerously_skip_permissions: true }),
+      POOL_RALPH: pool({ model: 'opus', effort: 'high', dangerously_skip_permissions: true }),
       ROUTER: claude({ claude_code_router: true, dangerously_skip_permissions: true }),
     },
   },

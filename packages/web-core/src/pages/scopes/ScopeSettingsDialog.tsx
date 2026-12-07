@@ -54,6 +54,25 @@ function scopeTitle(scope: ScopeRow): string {
     : (scope.environment ?? scope.scope);
 }
 
+/// The whole policy in one sentence, so the dialog says what it will do rather than only
+/// what each control is called.
+function describe(policy: Policy): string {
+  const chain = policy.ladder.length
+    ? policy.ladder
+        .map(
+          (rung) =>
+            `${rung.executor.toLowerCase()}/${rung.variant.toLowerCase()}`
+        )
+        .join(' → ')
+    : 'whichever agent the task was started on';
+  const plan = policy.plan_first ? 'plans first, then ' : '';
+  const loop =
+    policy.loop_mode === 'off'
+      ? 'runs once'
+      : `keeps going for up to ${policy.max_iterations} iterations or ${policy.max_minutes} minutes`;
+  return `A task here ${plan}${loop}, moving down ${chain} as each agent fills ${policy.context_percent}% of its window.`;
+}
+
 function inheritsFrom(scope: ScopeRow): string {
   if (scope.kind === 'global') return 'the defaults in .env';
   return scope.kind === 'environment'
@@ -104,6 +123,13 @@ const ScopeSettingsDialogImpl = NiceModal.create<ScopeSettingsDialogProps>(
     const [saving, setSaving] = useState(false);
     const [error, setError] = useState<string | null>(null);
 
+    const resolved: Policy = {
+      ...inherited,
+      ...Object.fromEntries(
+        Object.entries(draft).filter(([, value]) => value !== null)
+      ),
+    };
+
     const set = <K extends keyof PolicyOverride>(
       key: K,
       value: PolicyOverride[K]
@@ -127,7 +153,7 @@ const ScopeSettingsDialogImpl = NiceModal.create<ScopeSettingsDialogProps>(
         open={modal.visible}
         onOpenChange={(open) => !open && modal.hide()}
       >
-        <DialogContent className="sm:max-w-lg max-h-[85vh] overflow-y-auto">
+        <DialogContent className="sm:max-w-lg max-h-[85vh] flex flex-col gap-base">
           <DialogHeader>
             <DialogTitle>{scopeTitle(scope)}</DialogTitle>
             <DialogDescription>
@@ -136,7 +162,7 @@ const ScopeSettingsDialogImpl = NiceModal.create<ScopeSettingsDialogProps>(
             </DialogDescription>
           </DialogHeader>
 
-          <div className="flex flex-col gap-base">
+          <div className="flex flex-1 min-h-0 flex-col gap-double overflow-y-auto">
             <LadderEditor
               rungs={draft.ladder ?? null}
               inherited={inherited.ladder}
@@ -202,6 +228,10 @@ const ScopeSettingsDialogImpl = NiceModal.create<ScopeSettingsDialogProps>(
                 onChange={(v) => set('context_percent', v)}
               />
             </div>
+
+            <p className="rounded bg-secondary px-base py-half text-xs text-low">
+              {describe(resolved)}
+            </p>
 
             {error && <p className="text-sm text-destructive">{error}</p>}
           </div>

@@ -105,6 +105,8 @@ export interface WorkspacesSidebarProps {
   hasMoreWorkspaces?: boolean;
   /** Controls rendered beside the search input */
   searchControls?: ReactNode;
+  /** Rendered under the title, above the search box */
+  headerSlot?: ReactNode;
   /** Callback for opening workspace actions */
   onOpenWorkspaceActions?: (workspaceId: string) => void;
   /** Persist keys for collapsible sections */
@@ -219,6 +221,7 @@ export function WorkspacesSidebar({
   onLoadMore,
   hasMoreWorkspaces = false,
   searchControls,
+  headerSlot,
   onOpenWorkspaceActions,
   persistKeys = DEFAULT_PERSIST_KEYS,
   activeRemoteHost = null,
@@ -280,6 +283,48 @@ export function WorkspacesSidebar({
     },
   ];
 
+  const renderProject = (
+    environment: string,
+    { project, repoIds, items }: WorkspacesSidebarProject
+  ) => (
+    <CollapsibleSectionHeader
+      key={project}
+      title={items.length ? `${project} (${items.length})` : project}
+      persistKey={`workspaces-project-${environment}-${project}`}
+      defaultExpanded={items.length > 0}
+      actionsOnHover
+      headerExtra={scopeBadge(environment, project)}
+      actions={[
+        ...(onConfigureScope
+          ? [
+              {
+                icon: GearSixIcon,
+                onClick: () => onConfigureScope(environment, project),
+              },
+            ]
+          : []),
+        ...(onCreateInProject
+          ? [{ icon: PlusIcon, onClick: () => onCreateInProject(repoIds) }]
+          : []),
+      ]}
+    >
+      <div className="flex flex-col gap-base py-half">
+        {items.length === 0 ? (
+          <span className="text-sm text-low opacity-60 pl-base">
+            {t('common:workspaces.noWorkspaces')}
+          </span>
+        ) : (
+          <WorkspaceList
+            workspaces={items}
+            selectedWorkspaceId={selectedWorkspaceId}
+            onSelectWorkspace={onSelectWorkspace}
+            onOpenWorkspaceActions={handleOpenWorkspaceActions}
+          />
+        )}
+      </div>
+    </CollapsibleSectionHeader>
+  );
+
   const scopeBadge = (environment: string, project: string | null) => {
     const summary =
       scopeSummaries[
@@ -290,7 +335,9 @@ export function WorkspacesSidebar({
       <span
         className={cn('text-xs', summary.own ? 'text-brand' : 'text-low')}
         title={
-          summary.own ? 'Set here' : 'Inherited from the level above'
+          summary.own
+            ? 'Set on this level'
+            : 'Inherited, and different from the level above'
         }
       >
         {summary.label}
@@ -308,6 +355,7 @@ export function WorkspacesSidebar({
           actions={headerActions}
           className="border-b"
         />
+        {headerSlot}
         {!isLoading && (
           <div className="px-base flex items-stretch gap-half">
             <div className="flex-1 min-w-0">
@@ -433,6 +481,7 @@ export function WorkspacesSidebar({
                   title={environment}
                   persistKey={`workspaces-env-${environment}`}
                   defaultExpanded={true}
+                  actionsOnHover
                   headerExtra={scopeBadge(environment, null)}
                   actions={
                     onConfigureScope
@@ -446,51 +495,24 @@ export function WorkspacesSidebar({
                   }
                 >
                   <div className="flex flex-col gap-half py-half pl-base">
-                    {projects.map(({ project, repoIds, items }) => (
+                    {projects
+                      .filter(({ items }) => items.length > 0)
+                      .map((project) => renderProject(environment, project))}
+                    {projects.some(({ items }) => items.length === 0) && (
                       <CollapsibleSectionHeader
-                        key={project}
-                        title={
-                          items.length ? `${project} (${items.length})` : project
-                        }
-                        persistKey={`workspaces-project-${environment}-${project}`}
-                        defaultExpanded={items.length > 0}
-                        headerExtra={scopeBadge(environment, project)}
-                        actions={[
-                          ...(onConfigureScope
-                            ? [
-                                {
-                                  icon: GearSixIcon,
-                                  onClick: () =>
-                                    onConfigureScope(environment, project),
-                                },
-                              ]
-                            : []),
-                          ...(onCreateInProject
-                            ? [
-                                {
-                                  icon: PlusIcon,
-                                  onClick: () => onCreateInProject(repoIds),
-                                },
-                              ]
-                            : []),
-                        ]}
+                        title={`${projects.filter(({ items }) => items.length === 0).length} without tasks`}
+                        persistKey={`workspaces-env-idle-${environment}`}
+                        defaultExpanded={false}
                       >
-                        <div className="flex flex-col gap-base py-half">
-                          {items.length === 0 ? (
-                            <span className="text-sm text-low opacity-60 pl-base">
-                              {t('common:workspaces.noWorkspaces')}
-                            </span>
-                          ) : (
-                            <WorkspaceList
-                              workspaces={items}
-                              selectedWorkspaceId={selectedWorkspaceId}
-                              onSelectWorkspace={onSelectWorkspace}
-                              onOpenWorkspaceActions={handleOpenWorkspaceActions}
-                            />
-                          )}
+                        <div className="flex flex-col gap-half py-half">
+                          {projects
+                            .filter(({ items }) => items.length === 0)
+                            .map((project) =>
+                              renderProject(environment, project)
+                            )}
                         </div>
                       </CollapsibleSectionHeader>
-                    ))}
+                    )}
                   </div>
                 </CollapsibleSectionHeader>
               ))

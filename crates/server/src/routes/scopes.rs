@@ -59,6 +59,24 @@ pub struct ScopeRepo {
 pub struct AgentOption {
     pub executor: String,
     pub variants: Vec<String>,
+    /// False when the agent needs a binary this machine does not have. Putting one on a
+    /// ladder would spend an overnight iteration discovering that.
+    pub runnable: bool,
+}
+
+/// Most agents are fetched with `npx` at run time; these are the ones that are not.
+fn needs_binary(executor: &str) -> Option<&'static str> {
+    match executor {
+        "DROID" => Some("droid"),
+        "CURSOR_AGENT" => Some("cursor-agent"),
+        _ => None,
+    }
+}
+
+fn on_path(binary: &str) -> bool {
+    std::env::var_os("PATH")
+        .map(|paths| std::env::split_paths(&paths).any(|dir| dir.join(binary).is_file()))
+        .unwrap_or(false)
 }
 
 #[derive(Debug, Serialize, TS)]
@@ -113,55 +131,24 @@ fn label_for(repo: &Repo, environment: Option<&str>, project: Option<&str>) -> S
     .join("/")
 }
 
-#[cfg(test)]
-mod tests {
-    use super::*;
+/// A level in the tree before it is answered: where it is and which repositories sit in it.
+struct Place {
+    environment: Option<String>,
+    project: Option<String>,
+    repo_ids: Vec<Uuid>,
+}
 
-    fn repo(display_name: &str) -> Repo {
-        Repo {
-            id: Uuid::nil(),
-            path: std::path::PathBuf::new(),
-            name: display_name
-                .rsplit('/')
-                .next()
-                .unwrap_or("repo")
-                .to_string(),
-            display_name: display_name.to_string(),
-            setup_script: None,
-            cleanup_script: None,
-            archive_script: None,
-            copy_files: None,
-            parallel_setup_script: false,
-            dev_server_script: None,
-            default_target_branch: None,
-            default_working_dir: None,
-            created_at: chrono::Utc::now(),
-            updated_at: chrono::Utc::now(),
+impl Place {
+    fn global() -> Self {
+        Self::at(None, None)
+    }
+
+    fn at(environment: Option<String>, project: Option<String>) -> Self {
+        Self {
+            environment,
+            project,
+            repo_ids: Vec::new(),
         }
-    }
-
-    #[test]
-    fn filing_a_repository_rewrites_its_label_and_keeps_its_own_name() {
-        let api = repo("work/pdfguru/api");
-        assert_eq!(
-            label_for(&api, Some("personal"), Some("side")),
-            "personal/side/api"
-        );
-        assert_eq!(label_for(&api, Some("personal"), None), "personal/api");
-        assert_eq!(label_for(&api, None, None), "api");
-    }
-
-    #[test]
-    fn a_repository_that_is_its_own_project_is_not_named_twice() {
-        let drecrm = repo("personal/DreCRM");
-        assert_eq!(
-            label_for(&drecrm, Some("personal"), Some("DreCRM")),
-            "personal/DreCRM"
-        );
-        assert_eq!(
-            label_for(&drecrm, Some("personal"), Some("drecrm")),
-            "personal/DreCRM"
-        );
     }
 }
 
@@ -188,22 +175,21 @@ async fn get_scopes(
 
     // Every level that exists gets a row, with or without a configuration of its own: a level
     // you cannot see is a level you cannot configure.
-    let mut places: BTreeMap<String, (Option<String>, Option<String>, Vec<Uuid>)> =
-        BTreeMap::from([(String::new(), (None, None, Vec::new()))]);
+    let mut places: BTreeMap<String, Place> = BTreeMap::from([(String::new(), Place::global())]);
     for repo in &scope_repos {
         let Some(environment) = repo.environment.clone() else {
             continue;
         };
         places
             .entry(scope_key(Some(&environment), None))
-            .or_insert_with(|| (Some(environment.clone()), None, Vec::new()))
-            .2
+            .or_insert_with(|| Place::at(Some(environment.clone()), None))
+            .repo_ids
             .push(repo.id);
         if let Some(project) = repo.project.clone() {
             places
                 .entry(scope_key(Some(&environment), Some(&project)))
-                .or_insert_with(|| (Some(environment.clone()), Some(project.clone()), Vec::new()))
-                .2
+                .or_insert_with(|| Place::at(Some(environment.clone()), Some(project.clone())))
+                .repo_ids
                 .push(repo.id);
         }
     }
@@ -218,32 +204,41 @@ async fn get_scopes(
         let mut parts = scope.splitn(2, '/');
         let environment = parts.next().map(str::to_string);
         let project = parts.next().map(str::to_string);
-        places.insert(scope.clone(), (environment, project, Vec::new()));
+        places.insert(scope.clone(), Place::at(environment, project));
     }
 
     let scopes = places
         .into_iter()
-        .map(|(scope, (environment, project, repo_ids))| ScopeRow {
-            kind: match (&environment, &project) {
-                (None, _) => ScopeKind::Global,
-                (Some(_), None) => ScopeKind::Environment,
-                (Some(_), Some(_)) => ScopeKind::Project,
+        .map(
+            |(
+                scope,
+                Place {
+                    environment,
+                    project,
+                    repo_ids,
+                },
+            )| ScopeRow {
+                kind: match (&environment, &project) {
+                    (None, _) => ScopeKind::Global,
+                    (Some(_), None) => ScopeKind::Environment,
+                    (Some(_), Some(_)) => ScopeKind::Project,
+                },
+                config: stored
+                    .iter()
+                    .find(|row| row.scope == scope)
+                    .map(|row| row.parsed()),
+                resolved: ScopeConfig::resolve_from(
+                    &stored,
+                    environment.as_deref(),
+                    project.as_deref(),
+                ),
+                orphaned: orphans.contains(&scope),
+                scope,
+                environment,
+                project,
+                repo_ids,
             },
-            config: stored
-                .iter()
-                .find(|row| row.scope == scope)
-                .map(|row| row.parsed()),
-            resolved: ScopeConfig::resolve_from(
-                &stored,
-                environment.as_deref(),
-                project.as_deref(),
-            ),
-            orphaned: orphans.contains(&scope),
-            scope,
-            environment,
-            project,
-            repo_ids,
-        })
+        )
         .collect();
 
     let mut agents: Vec<AgentOption> = ExecutorConfigs::get_cached()
@@ -252,9 +247,12 @@ async fn get_scopes(
         .map(|(executor, profile)| {
             let mut variants: Vec<String> = profile.configurations.keys().cloned().collect();
             variants.sort();
+            let executor = executor.to_string();
+            let runnable = needs_binary(&executor).is_none_or(on_path);
             AgentOption {
-                executor: executor.to_string(),
+                executor,
                 variants,
+                runnable,
             }
         })
         .collect();
@@ -364,4 +362,56 @@ pub fn router() -> Router<DeploymentImpl> {
         .route("/scopes/config", put(save_scope_config))
         .route("/scopes/config/delete", post(delete_scope_config))
         .route("/scopes/assign", post(assign_repo_scope))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn repo(display_name: &str) -> Repo {
+        Repo {
+            id: Uuid::nil(),
+            path: std::path::PathBuf::new(),
+            name: display_name
+                .rsplit('/')
+                .next()
+                .unwrap_or("repo")
+                .to_string(),
+            display_name: display_name.to_string(),
+            setup_script: None,
+            cleanup_script: None,
+            archive_script: None,
+            copy_files: None,
+            parallel_setup_script: false,
+            dev_server_script: None,
+            default_target_branch: None,
+            default_working_dir: None,
+            created_at: chrono::Utc::now(),
+            updated_at: chrono::Utc::now(),
+        }
+    }
+
+    #[test]
+    fn filing_a_repository_rewrites_its_label_and_keeps_its_own_name() {
+        let api = repo("work/pdfguru/api");
+        assert_eq!(
+            label_for(&api, Some("personal"), Some("side")),
+            "personal/side/api"
+        );
+        assert_eq!(label_for(&api, Some("personal"), None), "personal/api");
+        assert_eq!(label_for(&api, None, None), "api");
+    }
+
+    #[test]
+    fn a_repository_that_is_its_own_project_is_not_named_twice() {
+        let drecrm = repo("personal/DreCRM");
+        assert_eq!(
+            label_for(&drecrm, Some("personal"), Some("DreCRM")),
+            "personal/DreCRM"
+        );
+        assert_eq!(
+            label_for(&drecrm, Some("personal"), Some("drecrm")),
+            "personal/DreCRM"
+        );
+    }
 }

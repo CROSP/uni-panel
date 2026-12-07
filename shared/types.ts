@@ -30,7 +30,28 @@ orphaned: boolean, };
 
 export type ScopeRepo = { id: string, name: string, display_name: string, environment: string | null, project: string | null, };
 
-export type AgentOption = { executor: string, variants: Array<string>, };
+export type AgentOption = { executor: string, variants: Array<string>, 
+/**
+ * False when the agent needs a binary this machine does not have. Putting one on a
+ * ladder would spend an overnight iteration discovering that.
+ */
+runnable: boolean, };
+
+export type PoolAccount = { name: string, active: boolean, 
+/**
+ * Never used yet, so the proxy has no number to report.
+ */
+session_percent: number | null, weekly_percent: number | null, };
+
+export type PoolStatus = { 
+/**
+ * False when there is no account pool on this machine at all.
+ */
+configured: boolean, active: string | null, switch_at: number | null, 
+/**
+ * Accounts still under the switch threshold on both windows.
+ */
+spare: number, accounts: Array<PoolAccount>, };
 
 export type ScopesView = { scopes: Array<ScopeRow>, repos: Array<ScopeRepo>, agents: Array<AgentOption>, };
 

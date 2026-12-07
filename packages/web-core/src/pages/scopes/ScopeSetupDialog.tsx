@@ -108,7 +108,7 @@ const ScopeSetupDialogImpl = NiceModal.create<ScopeSetupDialogProps>(
         open={modal.visible}
         onOpenChange={(open) => !open && modal.hide()}
       >
-        <DialogContent className="sm:max-w-2xl max-h-[85vh] flex flex-col">
+        <DialogContent className="sm:max-w-2xl max-h-[85vh] flex flex-col gap-base">
           <DialogHeader>
             <DialogTitle>Environments and projects</DialogTitle>
             <DialogDescription>
@@ -124,7 +124,7 @@ const ScopeSetupDialogImpl = NiceModal.create<ScopeSetupDialogProps>(
             onChange={(e) => setSearch(e.target.value)}
           />
 
-          <div className="flex-1 overflow-y-auto">
+          <div className="flex-1 min-h-0 overflow-y-auto">
             <div className="grid grid-cols-[1fr_auto_auto] items-center gap-half">
               <span className="text-xs text-low">Repository</span>
               <span className="text-xs text-low w-40">Environment</span>

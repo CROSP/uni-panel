@@ -34,6 +34,8 @@ interface CollapsibleSectionHeaderProps {
   defaultExpanded?: boolean;
   collapsible?: boolean;
   actions?: SectionAction[];
+  /** Keep the actions out of the way until the row is pointed at or focused */
+  actionsOnHover?: boolean;
   headerExtra?: ReactNode;
   children?: ReactNode;
   className?: string;
@@ -45,6 +47,7 @@ export function CollapsibleSectionHeader({
   defaultExpanded = true,
   collapsible = true,
   actions = [],
+  actionsOnHover = false,
   headerExtra,
   children,
   className,
@@ -91,8 +94,10 @@ export function CollapsibleSectionHeader({
 
   const headerContent = (
     <>
-      <span className="font-medium truncate text-normal">{title}</span>
-      <div className="flex items-center gap-half">
+      <span className="font-medium truncate text-normal min-w-0 flex-1 text-left">
+        {title}
+      </span>
+      <div className="flex items-center gap-half shrink-0">
         {headerExtra}
         {actions.map((action, index) => {
           const ActionIcon = action.icon;
@@ -105,7 +110,9 @@ export function CollapsibleSectionHeader({
               onKeyDown={(e) => handleActionKeyDown(e, action.onClick)}
               className={cn(
                 'hover:text-normal',
-                action.isActive ? 'text-brand' : 'text-low'
+                action.isActive ? 'text-brand' : 'text-low',
+                actionsOnHover &&
+                  'opacity-0 transition-opacity group-hover/section:opacity-100 group-focus-within/section:opacity-100 focus:opacity-100'
               )}
             >
               <ActionIcon className="size-icon-xs" weight="bold" />
@@ -133,7 +140,7 @@ export function CollapsibleSectionHeader({
             type="button"
             onClick={() => setExpanded((prev) => !prev)}
             className={cn(
-              'flex items-center justify-between w-full px-base py-half cursor-pointer'
+              'group/section flex items-center justify-between w-full px-base py-half cursor-pointer gap-half'
             )}
           >
             {headerContent}
@@ -141,7 +148,7 @@ export function CollapsibleSectionHeader({
         ) : (
           <div
             className={cn(
-              'flex items-center justify-between w-full px-base py-half'
+              'group/section flex items-center justify-between w-full px-base py-half gap-half'
             )}
           >
             {headerContent}

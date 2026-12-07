@@ -18,6 +18,7 @@ import {
   RepoWithTargetBranch,
   WorkspacePlan,
   ScopesView,
+  PoolStatus,
   SaveScopeConfig,
   AssignRepoScope,
   UpdateRepo,
@@ -837,6 +838,13 @@ export const fileSystemApi = {
 };
 
 // Repo APIs
+export const poolApi = {
+  get: async (): Promise<PoolStatus> => {
+    const response = await makeRequest('/api/pool');
+    return handleApiResponse<PoolStatus>(response);
+  },
+};
+
 export const scopeApi = {
   get: async (): Promise<ScopesView> => {
     const response = await makeRequest('/api/scopes');

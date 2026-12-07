@@ -12,7 +12,12 @@ import type {
 import { useScopes } from '@/shared/hooks/useScopes';
 import { ScopeSettingsDialog } from '@/pages/scopes/ScopeSettingsDialog';
 import { ScopeSetupDialog } from '@/pages/scopes/ScopeSetupDialog';
-import { ScratchType, type DraftWorkspaceData } from 'shared/types';
+import { PoolStatusBar } from '@/pages/scopes/PoolStatusBar';
+import {
+  ScratchType,
+  type DraftWorkspaceData,
+  type Policy,
+} from 'shared/types';
 import { splitMessageToTitleDescription } from '@/shared/lib/string';
 import { cn } from '@/shared/lib/utils';
 import { useIsMobile } from '@/shared/hooks/useIsMobile';
@@ -75,6 +80,25 @@ function shortAgent(executor: string): string {
     .toLowerCase()
     .replace(/_code$/, '')
     .replace(/_/g, ' ');
+}
+
+function ladderSignature(policy: Policy): string {
+  return policy.ladder.map((r) => `${r.executor}/${r.variant}`).join(',');
+}
+
+function ladderLabel(policy: Policy): string {
+  const [first, ...rest] = policy.ladder;
+  if (!first) return 'no chain';
+  return `${shortAgent(first.executor)}${rest.length ? ` +${rest.length}` : ''}`;
+}
+
+function limitsSignature(policy: Policy): string {
+  return [
+    policy.max_iterations,
+    policy.max_minutes,
+    policy.max_retries,
+    policy.context_percent,
+  ].join('/');
 }
 
 function matchesGroup(selected: string[], group?: string): boolean {
@@ -614,21 +638,47 @@ export function WorkspacesSidebarContainer({
     assignRepo,
   } = useScopes();
 
-  // A level's badge answers "which agent runs here", and says whether that was decided
-  // here or inherited, so the tree shows where a setting actually lives.
+  // A badge that repeats what every other row says is noise, so a level is labelled only
+  // where it actually changes something the level above decided.
   const scopeSummaries = useMemo<
     Record<string, WorkspacesSidebarScopeSummary>
   >(() => {
+    const byScope = new Map(scopes.map((scope) => [scope.scope, scope]));
     const entries = scopes
       .filter((scope) => scope.kind !== 'global')
-      .map((scope) => {
-        const [first, ...rest] = scope.resolved.ladder;
-        const label = first
-          ? `${shortAgent(first.executor)}${rest.length ? ` +${rest.length}` : ''}`
-          : '';
-        return [scope.scope, { label, own: scope.config !== null }] as const;
-      })
-      .filter(([, summary]) => summary.label.length > 0);
+      .flatMap((scope) => {
+        const parent = byScope.get(
+          scope.scope.includes('/') ? scope.scope.split('/')[0] : ''
+        );
+        if (!parent) return [];
+
+        const marks: string[] = [];
+        if (
+          ladderSignature(scope.resolved) !== ladderSignature(parent.resolved)
+        ) {
+          marks.push(ladderLabel(scope.resolved));
+        }
+        if (scope.resolved.plan_first !== parent.resolved.plan_first) {
+          marks.push(scope.resolved.plan_first ? 'plan' : 'no plan');
+        }
+        if (scope.resolved.loop_mode !== parent.resolved.loop_mode) {
+          marks.push(scope.resolved.loop_mode === 'off' ? 'once' : 'loop');
+        }
+        if (
+          marks.length === 0 &&
+          limitsSignature(scope.resolved) !== limitsSignature(parent.resolved)
+        ) {
+          marks.push('custom limits');
+        }
+        if (marks.length === 0) return [];
+
+        return [
+          [
+            scope.scope,
+            { label: marks.join(' · '), own: scope.config !== null },
+          ] as const,
+        ];
+      });
     return Object.fromEntries(entries);
   }, [scopes]);
 
@@ -819,6 +869,7 @@ export function WorkspacesSidebarContainer({
       onLoadMore={handleLoadMore}
       hasMoreWorkspaces={hasMoreWorkspaces && !isSearching}
       searchControls={searchControls}
+      headerSlot={<PoolStatusBar />}
       onOpenWorkspaceActions={handleOpenWorkspaceActions}
       persistKeys={sidebarPersistKeys}
       activeRemoteHost={activeRemoteHost}

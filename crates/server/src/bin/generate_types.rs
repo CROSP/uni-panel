@@ -19,6 +19,8 @@ fn generate_types_content() -> String {
         server::routes::scopes::ScopeRow::decl(),
         server::routes::scopes::ScopeRepo::decl(),
         server::routes::scopes::AgentOption::decl(),
+        server::routes::pool::PoolAccount::decl(),
+        server::routes::pool::PoolStatus::decl(),
         server::routes::scopes::ScopesView::decl(),
         server::routes::scopes::SaveScopeConfig::decl(),
         server::routes::scopes::DeleteScopeConfig::decl(),

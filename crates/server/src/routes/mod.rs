@@ -20,6 +20,7 @@ pub mod health;
 pub mod host_relay;
 pub mod oauth;
 pub mod organizations;
+pub mod pool;
 pub mod preview;
 pub mod relay_auth;
 pub mod releases;
@@ -49,6 +50,7 @@ pub fn router(deployment: DeploymentImpl) -> IntoMakeService<Router> {
         .merge(filesystem::router())
         .merge(repo::router())
         .merge(scopes::router())
+        .merge(pool::router())
         .merge(events::router(&deployment))
         .merge(approvals::router())
         .merge(scratch::router(&deployment))

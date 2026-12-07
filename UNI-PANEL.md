@@ -385,6 +385,36 @@ run there, in brand colour when the level decided it and grey when it inherited.
 sidebar header opens the repository list, where typing an environment or project name that does not
 exist yet is what creates it, and a button there reaches the defaults for everything.
 
+## D17 — fitted to the account pool
+
+The real constraint on an overnight run here is not the context window, it is quota: eight
+teamclaude accounts behind a proxy that rotates at 95%, and `ct` is opus through that pool. Three
+things followed from that.
+
+`POOL`, `POOL_PLAN`, `POOL_LOOP` and `POOL_RALPH` were missing from `gen-uni-profiles.mjs` — the
+pool variants were sonnet and haiku only, so the daily driver had no profile. The default chain is
+now `CLAUDE_CODE/POOL → CLAUDE_CODE/POOL_BUILD → CODEX/DEFAULT`: opus on the pool, sonnet on the
+pool, then a different vendor entirely.
+
+`GET /api/pool` parses `teamclaude status`, which is the only interface the proxy has — no JSON
+mode, no HTTP endpoint. The sidebar carries one line of it above the search box: how many accounts
+are still under the threshold, which one is live, and a popover with each account's session and
+weekly figures, spent ones struck through. A night that was going to die at 3am is now visible
+before it starts.
+
+`AgentOption.runnable` says whether an agent can actually launch. Most are fetched with `npx` at
+run time, so only `DROID` and `CURSOR_AGENT` need a binary; those are checked against `PATH` and
+disabled in the chain editor when missing. Putting one on a ladder would otherwise spend an
+iteration finding out.
+
+The tree was also wrong in a way the first cut created. A badge on every row saying the same thing
+is not information, so a level is labelled only where it changes something the level above decided,
+and the twenty-one identical `claude +2` strings became none. Projects with no tasks fold into one
+`N without tasks` row per environment, the gear and `+` wait for the pointer, and a long repository
+name truncates instead of pushing the badge onto a second line. The settings dialog ends in a
+sentence describing what a task there will actually do, built from the draft rather than the stored
+row, so it reads true while being edited.
+
 ## D2 — auto-compact before context death
 
 Upstream bug this fixes: BloopAI/vibe-kanban#2707 "Out Of Context Errors during Follow Up Messages".
