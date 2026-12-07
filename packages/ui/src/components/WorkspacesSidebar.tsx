@@ -37,13 +37,22 @@ export interface WorkspacesSidebarWorkspace {
   prStatus?: 'open' | 'merged' | 'closed' | 'unknown';
 }
 
+export interface WorkspacesSidebarProject {
+  project: string;
+  repoIds: string[];
+  items: WorkspacesSidebarWorkspace[];
+}
+
+export interface WorkspacesSidebarEnvironment {
+  environment: string;
+  projects: WorkspacesSidebarProject[];
+}
+
 export interface WorkspacesSidebarPersistKeys {
   raisedHand: string;
   notRunning: string;
   running: string;
 }
-
-const UNFILED = 'unfiled';
 
 const DEFAULT_PERSIST_KEYS: WorkspacesSidebarPersistKeys = {
   raisedHand: 'workspaces-sidebar-raised-hand',
@@ -73,6 +82,9 @@ export interface WorkspacesSidebarProps {
   onShowArchiveChange?: (show: boolean) => void;
   /** Layout mode for active workspaces */
   layoutMode?: WorkspaceLayoutMode;
+  /// Every environment and project that has a repository, whether or not it has tasks yet.
+  projectTree?: WorkspacesSidebarEnvironment[];
+  onCreateInProject?: (repoIds: string[]) => void;
   /** Handler for toggling layout mode */
   onToggleLayoutMode?: () => void;
   /** Handler to load more workspaces on scroll */
@@ -186,6 +198,8 @@ export function WorkspacesSidebar({
   showArchive = false,
   onShowArchiveChange,
   layoutMode = 'flat',
+  projectTree = [],
+  onCreateInProject,
   onToggleLayoutMode,
   onLoadMore,
   hasMoreWorkspaces = false,
@@ -217,25 +231,6 @@ export function WorkspacesSidebar({
       onLoadMore();
     }
   };
-
-  // environment -> project -> workspaces, in the order the sort already put them
-  const environments = useMemo(() => {
-    const tree = new Map<string, Map<string, WorkspacesSidebarWorkspace[]>>();
-    for (const workspace of workspaces) {
-      const environment = workspace.environment ?? UNFILED;
-      const project = workspace.project ?? workspace.name;
-      const projects = tree.get(environment) ?? new Map();
-      projects.set(project, [...(projects.get(project) ?? []), workspace]);
-      tree.set(environment, projects);
-    }
-    return Array.from(tree.entries()).map(([environment, projects]) => ({
-      environment,
-      projects: Array.from(projects.entries()).map(([project, items]) => ({
-        project,
-        items,
-      })),
-    }));
-  }, [workspaces]);
 
   // Categorize workspaces for accordion layout
   const { raisedHandWorkspaces, idleWorkspaces, runningWorkspaces } =
@@ -391,12 +386,12 @@ export function WorkspacesSidebar({
                 onClick={onSelectCreate}
               />
             )}
-            {environments.length === 0 ? (
+            {projectTree.length === 0 ? (
               <span className="text-sm text-low opacity-60 pl-base">
                 {t('common:workspaces.noWorkspaces')}
               </span>
             ) : (
-              environments.map(({ environment, projects }) => (
+              projectTree.map(({ environment, projects }) => (
                 <CollapsibleSectionHeader
                   key={environment}
                   title={environment}
@@ -404,20 +399,38 @@ export function WorkspacesSidebar({
                   defaultExpanded={true}
                 >
                   <div className="flex flex-col gap-half py-half pl-base">
-                    {projects.map(({ project, items }) => (
+                    {projects.map(({ project, repoIds, items }) => (
                       <CollapsibleSectionHeader
                         key={project}
-                        title={`${project} (${items.length})`}
+                        title={
+                          items.length ? `${project} (${items.length})` : project
+                        }
                         persistKey={`workspaces-project-${environment}-${project}`}
-                        defaultExpanded={true}
+                        defaultExpanded={items.length > 0}
+                        actions={
+                          onCreateInProject
+                            ? [
+                                {
+                                  icon: PlusIcon,
+                                  onClick: () => onCreateInProject(repoIds),
+                                },
+                              ]
+                            : []
+                        }
                       >
                         <div className="flex flex-col gap-base py-half">
-                          <WorkspaceList
-                            workspaces={items}
-                            selectedWorkspaceId={selectedWorkspaceId}
-                            onSelectWorkspace={onSelectWorkspace}
-                            onOpenWorkspaceActions={handleOpenWorkspaceActions}
-                          />
+                          {items.length === 0 ? (
+                            <span className="text-sm text-low opacity-60 pl-base">
+                              {t('common:workspaces.noWorkspaces')}
+                            </span>
+                          ) : (
+                            <WorkspaceList
+                              workspaces={items}
+                              selectedWorkspaceId={selectedWorkspaceId}
+                              onSelectWorkspace={onSelectWorkspace}
+                              onOpenWorkspaceActions={handleOpenWorkspaceActions}
+                            />
+                          )}
                         </div>
                       </CollapsibleSectionHeader>
                     ))}

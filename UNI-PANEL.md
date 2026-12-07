@@ -23,6 +23,7 @@ Upstream remote is `upstream`. Keep the fork thin — only the files listed belo
 | D11 | model ladder: a spent agent hands the task to the next one | done, verified end-to-end |
 | D12 | plan first, then one commit per ticked box | done, verified end-to-end |
 | D13 | environment / project / task tree in the sidebar | done, verified end-to-end |
+| D16 | the tree lists every project, not only the busy ones | done, verified end-to-end |
 | D14 | an environment or a project may name its own chain of agents | done, verified end-to-end |
 | D15 | the plan and its progress visible in the panel | done, verified end-to-end |
 
@@ -345,6 +346,16 @@ Verified against the live workspaces stream, with workspaces created across two 
    ▾ pdfguru       tree-pdfguru-fe   [work/pdfguru/pdfguru-fe]
    ▾ tbp           tree-tbp-fe       [work/tbp/tbp-fe]
 ```
+
+The tree is built from the **repository catalogue**, not from the tasks. An environment or a
+project with no work in it still shows, because a project you cannot see is a project you cannot
+start work in — which is exactly how the first cut of this read as an empty panel. Projects holding
+work sort first, the rest stay available underneath, and each carries a `+` that opens the create
+form with that project's repositories already chosen.
+
+Environment and project are **not entities**. They are the first two parts of a repository's label,
+so there is one source of truth and nothing to keep in step: labelling a repository `clients/acme/api`
+is what brings a `clients` environment into being.
 
 The per-project chain was verified separately by setting a group ladder that differs from the
 global one and watching the loop walk the group's chain rather than the default:

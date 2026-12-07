@@ -2,7 +2,10 @@ import { useState, useMemo, useCallback, useEffect } from 'react';
 import { useParams } from '@tanstack/react-router';
 import { useTranslation } from 'react-i18next';
 import { useWorkspaceContext } from '@/shared/hooks/useWorkspaceContext';
+import { useQuery } from '@tanstack/react-query';
 import { useScratch } from '@/shared/hooks/useScratch';
+import { repoApi } from '@/shared/lib/api';
+import type { WorkspacesSidebarEnvironment } from '@vibe/ui/components/WorkspacesSidebar';
 import { ScratchType, type DraftWorkspaceData } from 'shared/types';
 import { splitMessageToTitleDescription } from '@/shared/lib/string';
 import { cn } from '@/shared/lib/utils';
@@ -57,6 +60,8 @@ const DRAFT_WORKSPACE_ID = '00000000-0000-0000-0000-000000000001';
 
 const PAGE_SIZE = 50;
 const NO_PROJECT_ID = '__no_project__';
+
+const UNFILED = 'unfiled';
 
 function matchesGroup(selected: string[], group?: string): boolean {
   if (selected.length === 0) {
@@ -326,6 +331,11 @@ export function WorkspacesSidebarContainer({
     (s) => s.setWorkspaceSortOrder
   );
 
+  const { data: allRepos = [] } = useQuery({
+    queryKey: ['repos', 'sidebarTree'],
+    queryFn: () => repoApi.list(),
+  });
+
   // Repositories are labelled by their path, so the folder one sits in is its group.
   // Work products land in one, side projects in another, with no second entity to keep.
   const groupOptions = useMemo<MultiSelectDropdownOption<string>[]>(() => {
@@ -483,6 +493,54 @@ export function WorkspacesSidebarContainer({
     [sortedArchivedWorkspaces, displayLimit, isSearching]
   );
 
+  // Every environment and project that has a repository shows, with or without tasks:
+  // a project you cannot see is a project you cannot start work in.
+  const projectTree = useMemo<WorkspacesSidebarEnvironment[]>(() => {
+    const tree = new Map<
+      string,
+      Map<string, { repoIds: string[]; items: Workspace[] }>
+    >();
+
+    const nodeFor = (environment: string, project: string) => {
+      const projects = tree.get(environment) ?? new Map();
+      tree.set(environment, projects);
+      const node = projects.get(project) ?? { repoIds: [], items: [] };
+      projects.set(project, node);
+      return node;
+    };
+
+    for (const repo of allRepos) {
+      const parts = (repo.display_name ?? repo.name)
+        .split('/')
+        .map((part) => part.trim())
+        .filter(Boolean);
+      const [environment, project] =
+        parts.length >= 2 ? parts : [UNFILED, parts[0] ?? repo.name];
+      nodeFor(environment, project).repoIds.push(repo.id);
+    }
+
+    for (const workspace of paginatedActiveWorkspaces) {
+      nodeFor(
+        workspace.environment ?? UNFILED,
+        workspace.project ?? workspace.name
+      ).items.push(workspace);
+    }
+
+    return Array.from(tree.entries())
+      .sort(([a], [b]) => a.localeCompare(b))
+      .map(([environment, projects]) => ({
+        environment,
+        projects: Array.from(projects.entries())
+          // Projects with work in them first; the rest stay available underneath.
+          .sort(([a, x], [b, y]) =>
+            x.items.length === y.items.length
+              ? a.localeCompare(b)
+              : y.items.length - x.items.length
+          )
+          .map(([project, node]) => ({ project, ...node })),
+      }));
+  }, [allRepos, paginatedActiveWorkspaces]);
+
   // Check if there are more workspaces to load
   const hasMoreWorkspaces = showArchive
     ? sortedArchivedWorkspaces.length > displayLimit
@@ -496,10 +554,8 @@ export function WorkspacesSidebarContainer({
   }, [isSearching, hasMoreWorkspaces]);
 
   // Read persisted draft for sidebar placeholder
-  const { scratch: draftScratch } = useScratch(
-    ScratchType.DRAFT_WORKSPACE,
-    DRAFT_WORKSPACE_ID
-  );
+  const { scratch: draftScratch, updateScratch: updateDraftScratch } =
+    useScratch(ScratchType.DRAFT_WORKSPACE, DRAFT_WORKSPACE_ID);
 
   // Extract draft title from persisted scratch
   const persistedDraftTitle = useMemo(() => {
@@ -531,6 +587,41 @@ export function WorkspacesSidebarContainer({
       selectedWorkspaceId,
       selectWorkspace,
       onScrollToBottom,
+      isMobile,
+      setMobileActiveTab,
+    ]
+  );
+
+  // Starting a task from a project means the repositories are already chosen.
+  const handleCreateInProject = useCallback(
+    (repoIds: string[]) => {
+      const repos = allRepos
+        .filter((repo) => repoIds.includes(repo.id))
+        .map((repo) => ({
+          repo_id: repo.id,
+          target_branch: repo.default_target_branch ?? 'main',
+        }));
+      void updateDraftScratch({
+        payload: {
+          type: 'DRAFT_WORKSPACE',
+          data: {
+            message: '',
+            repos,
+            executor_config: null,
+            linked_issue: null,
+            attachments: [],
+          },
+        },
+      });
+      navigateToCreate();
+      if (isMobile) {
+        setMobileActiveTab('chat');
+      }
+    },
+    [
+      allRepos,
+      updateDraftScratch,
+      navigateToCreate,
       isMobile,
       setMobileActiveTab,
     ]
@@ -641,6 +732,8 @@ export function WorkspacesSidebarContainer({
       showArchive={showArchive}
       onShowArchiveChange={setShowArchive}
       layoutMode={layoutMode}
+      projectTree={projectTree}
+      onCreateInProject={handleCreateInProject}
       onToggleLayoutMode={toggleLayoutMode}
       onLoadMore={handleLoadMore}
       hasMoreWorkspaces={hasMoreWorkspaces && !isSearching}
