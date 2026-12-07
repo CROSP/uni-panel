@@ -11,6 +11,18 @@ fn generate_types_content() -> String {
 // If you are an AI, and you absolutely have to edit this file, please confirm with the user first.";
 
     let decls: Vec<String> = vec![
+        executors::loop_mode::LoopMode::decl(),
+        executors::loop_mode::LoopRung::decl(),
+        executors::policy::Policy::decl(),
+        executors::policy::PolicyOverride::decl(),
+        server::routes::scopes::ScopeKind::decl(),
+        server::routes::scopes::ScopeRow::decl(),
+        server::routes::scopes::ScopeRepo::decl(),
+        server::routes::scopes::AgentOption::decl(),
+        server::routes::scopes::ScopesView::decl(),
+        server::routes::scopes::SaveScopeConfig::decl(),
+        server::routes::scopes::DeleteScopeConfig::decl(),
+        server::routes::scopes::AssignRepoScope::decl(),
         db::models::repo::Repo::decl(),
         db::models::project::Project::decl(),
         db::models::repo::UpdateRepo::decl(),

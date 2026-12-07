@@ -326,10 +326,7 @@ One label carries all three levels, so nothing can drift out of step with anythi
 `environment -> project -> tasks` as nested collapsible sections. The layout button now cycles three
 views: by project, by state, then the plain list.
 
-`Workspace::repo_env_project` splits the same label for the backend, and `LoopLadder::for_scope`
-takes the most specific chain that exists: `UNI_LOOP_LADDER_<ENV>_<PROJECT>`, then
-`UNI_LOOP_LADDER_<ENV>`, then `UNI_LOOP_LADDER`. Work repositories need not share a chain of agents
-with side projects, and one project can differ from the rest of its environment.
+`Workspace::repo_env_project` splits the same label for the backend.
 
 `GET /workspaces/{id}/plan` parses the plan file into steps and a done count, looking at the
 workspace root and one level down — where a repository's directory sits — and nowhere deeper, since
@@ -357,16 +354,36 @@ Environment and project are **not entities**. They are the first two parts of a 
 so there is one source of truth and nothing to keep in step: labelling a repository `clients/acme/api`
 is what brings a `clients` environment into being.
 
-The per-project chain was verified separately by setting a group ladder that differs from the
-global one and watching the loop walk the group's chain rather than the default:
+## D16 — settings per environment and per project
 
-```
-moved from CLAUDE_CODE/GRUNT to CLAUDE_CODE/POOL_BUILD because the agent was spent
-GET /workspaces/{id}/plan  ->  beta-svc/PLAN.md  2 / 2
-```
+Scope settings were environment variables named after the scope — `UNI_LOOP_LADDER_WORK_PDFGURU`.
+Renaming a repository silently stopped them applying, nothing could list them, and a change meant
+restarting the server. They are now rows.
 
-The 39 repositories registered here land as two environments and nineteen projects, `work/pdfguru`
-holding thirteen of them.
+`scope_configs(scope, settings)` holds one row per level: `''` for everything, `work` for an
+environment, `work/pdfguru` for a project. `settings` is a `PolicyOverride`, every field optional,
+where `None` is not a value but a deferral to the level above. `Policy` is the same shape with every
+question settled, and `Policy::resolved` applies the levels general-first so the most specific one
+wins field by field — a project can name its own agents while still taking its environment's
+ceilings.
+
+`Policy::from_env()` is now the only thing in the loop that reads the process environment: `.env` is
+the bottom of the cascade rather than a second mechanism. `LoopLimits`, the ladder, the context
+threshold and plan-first all read the resolved policy, so a change takes effect on the next
+iteration with no restart.
+
+Scope keys are lowercased on the way in, so two spellings of the same label cannot become two
+configurations. `GET /api/scopes` returns every level that exists, with or without settings of its
+own, each carrying what it decides and what it resolves to — plus any level that is configured but
+no longer has a repository, which is the one thing the environment-variable version could not say.
+Moving the last repository out of a level carries its settings along, because that is a rename.
+
+In the panel: the gear on any environment or project row opens its settings — agent chain built from
+the installed executors and their variants, loop mode, plan-first, and the four ceilings, each field
+showing the inherited value as its placeholder. Every row carries a badge naming the agent that will
+run there, in brand colour when the level decided it and grey when it inherited. The gear in the
+sidebar header opens the repository list, where typing an environment or project name that does not
+exist yet is what creates it, and a button there reaches the defaults for everything.
 
 ## D2 — auto-compact before context death
 

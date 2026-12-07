@@ -1,0 +1,38 @@
+{
+  "db_name": "SQLite",
+  "query": "SELECT scope AS \"scope!: String\",\n                      settings AS \"settings!: String\",\n                      created_at AS \"created_at!: DateTime<Utc>\",\n                      updated_at AS \"updated_at!: DateTime<Utc>\"\n               FROM scope_configs ORDER BY scope",
+  "describe": {
+    "columns": [
+      {
+        "name": "scope!: String",
+        "ordinal": 0,
+        "type_info": "Text"
+      },
+      {
+        "name": "settings!: String",
+        "ordinal": 1,
+        "type_info": "Text"
+      },
+      {
+        "name": "created_at!: DateTime<Utc>",
+        "ordinal": 2,
+        "type_info": "Datetime"
+      },
+      {
+        "name": "updated_at!: DateTime<Utc>",
+        "ordinal": 3,
+        "type_info": "Datetime"
+      }
+    ],
+    "parameters": {
+      "Right": 0
+    },
+    "nullable": [
+      false,
+      false,
+      false,
+      false
+    ]
+  },
+  "hash": "5c9971d8343dcbe40342b011a11bd87cc39e133b7fdbcae3c3c8693590eb04cc"
+}

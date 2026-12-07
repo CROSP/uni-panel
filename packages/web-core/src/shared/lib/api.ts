@@ -17,6 +17,9 @@ import {
   Repo,
   RepoWithTargetBranch,
   WorkspacePlan,
+  ScopesView,
+  SaveScopeConfig,
+  AssignRepoScope,
   UpdateRepo,
   SearchMode,
   SearchResult,
@@ -834,6 +837,31 @@ export const fileSystemApi = {
 };
 
 // Repo APIs
+export const scopeApi = {
+  get: async (): Promise<ScopesView> => {
+    const response = await makeRequest('/api/scopes');
+    return handleApiResponse<ScopesView>(response);
+  },
+
+  saveConfig: async (payload: SaveScopeConfig): Promise<void> => {
+    const response = await makeRequest('/api/scopes/config', {
+      method: 'PUT',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(payload),
+    });
+    return handleApiResponse<void>(response);
+  },
+
+  assignRepo: async (payload: AssignRepoScope): Promise<Repo> => {
+    const response = await makeRequest('/api/scopes/assign', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(payload),
+    });
+    return handleApiResponse<Repo>(response);
+  },
+};
+
 export const repoApi = {
   list: async (hostId?: string | null): Promise<Repo[]> => {
     const response = await makeHostAwareRequest('/api/repos', hostId);

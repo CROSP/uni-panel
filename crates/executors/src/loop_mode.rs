@@ -3,6 +3,8 @@
 use std::{env, fmt};
 
 use chrono::{DateTime, Utc};
+use serde::{Deserialize, Serialize};
+use ts_rs::TS;
 
 pub const DEFAULT_MAX_ITERATIONS: u32 = 10;
 /// One night, so an unattended loop cannot outlive the sleep it was started for.
@@ -24,7 +26,9 @@ const RALPH_SUFFIX: &str = "_RALPH";
 const DEFAULT_FOLLOW_UP_PROMPT: &str = "Continue {file}. Do the first unticked box, tick it in {file}, and commit both in one commit. If every box is already ticked, make no commits and reply DONE.";
 const DEFAULT_RALPH_PROMPT: &str = "Read {file} and the current repository state. Do the first unticked box, tick it in {file}, and commit both in one commit. If every box is already ticked, make no commits and reply DONE.";
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "snake_case")]
+#[ts(export)]
 pub enum LoopMode {
     Off,
     /// Continue the same agent session; context carries over and relies on auto-compaction.
@@ -48,12 +52,13 @@ impl LoopMode {
         }
     }
 
-    /// `UNI_LOOP_DEFAULT` turns looping on for variants that carry no suffix, so a task
-    /// does not have to be started on a `_LOOP` profile to keep going.
-    pub fn or_env_default(self) -> Self {
-        if self.is_enabled() {
-            return self;
-        }
+    /// Looping is turned on for variants that carry no suffix, so a task does not have to be
+    /// started on a `_LOOP` profile to keep going.
+    pub fn or(self, fallback: Self) -> Self {
+        if self.is_enabled() { self } else { fallback }
+    }
+
+    pub fn env_default() -> Self {
         match env::var("UNI_LOOP_DEFAULT")
             .ok()
             .map(|v| v.trim().to_ascii_lowercase())
@@ -231,7 +236,8 @@ impl LoopOutcome {
 }
 
 /// One rung of the model ladder: which agent runs the next iteration.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[ts(export)]
 pub struct LoopRung {
     pub executor: String,
     pub variant: String,
@@ -246,6 +252,14 @@ pub struct LoopLadder {
 impl LoopLadder {
     pub fn from_env() -> Self {
         Self::parse(&env::var("UNI_LOOP_LADDER").unwrap_or_default())
+    }
+
+    pub fn from_rungs(rungs: Vec<LoopRung>) -> Self {
+        Self { rungs }
+    }
+
+    pub fn into_rungs(self) -> Vec<LoopRung> {
+        self.rungs
     }
 
     pub fn parse(spec: &str) -> Self {
@@ -264,24 +278,6 @@ impl LoopLadder {
             })
             .collect();
         Self { rungs }
-    }
-
-    /// A project may name its own ladder, an environment may name one for everything in it,
-    /// and `UNI_LOOP_LADDER` covers the rest. The most specific one that exists wins.
-    pub fn for_scope(environment: Option<&str>, project: Option<&str>) -> Self {
-        let mut keys = Vec::new();
-        if let (Some(environment), Some(project)) = (environment, project) {
-            keys.push(ladder_key(&[environment, project]));
-        }
-        if let Some(environment) = environment {
-            keys.push(ladder_key(&[environment]));
-        }
-
-        keys.into_iter()
-            .filter_map(|key| env::var(key).ok())
-            .map(|spec| Self::parse(&spec))
-            .find(|ladder| !ladder.is_empty())
-            .unwrap_or_else(Self::from_env)
     }
 
     pub fn is_empty(&self) -> bool {
@@ -311,37 +307,23 @@ impl LoopLadder {
     }
 }
 
-fn ladder_key(scope: &[&str]) -> String {
-    let suffix = scope
-        .iter()
-        .map(|part| {
-            part.chars()
-                .map(|c| {
-                    if c.is_ascii_alphanumeric() {
-                        c.to_ascii_uppercase()
-                    } else {
-                        '_'
-                    }
-                })
-                .collect::<String>()
-        })
-        .collect::<Vec<_>>()
-        .join("_");
-    format!("UNI_LOOP_LADDER_{suffix}")
-}
-
-/// Whether an agent that stopped this full should hand the task to the next one.
-pub fn context_is_spent(total_tokens: u32, context_window: u32) -> bool {
-    if context_window == 0 {
-        return false;
-    }
-    let percent = positive("UNI_LOOP_CONTEXT_PCT").unwrap_or(DEFAULT_CONTEXT_PERCENT);
-    u64::from(total_tokens) * 100 >= u64::from(context_window) * u64::from(percent)
-}
-
 /// How stale an interrupted loop may be and still be picked up when the panel restarts.
 pub fn resume_within_minutes() -> i64 {
     positive("UNI_LOOP_RESUME_MINUTES").unwrap_or(DEFAULT_RESUME_MINUTES)
+}
+
+pub(crate) fn env_context_percent() -> Option<u32> {
+    positive("UNI_LOOP_CONTEXT_PCT")
+}
+
+/// A setting that is on unless it is explicitly switched off.
+pub(crate) fn env_flag(key: &str) -> Option<bool> {
+    env::var(key).ok().map(|v| {
+        !matches!(
+            v.trim().to_ascii_lowercase().as_str(),
+            "0" | "off" | "false" | "no"
+        )
+    })
 }
 
 fn env_number<T: std::str::FromStr>(key: &str) -> Option<T> {
@@ -462,27 +444,6 @@ mod tests {
         assert_eq!(entered.variant, "POOL_BUILD");
 
         assert_eq!(LoopLadder::parse("  ,  ").next("CODEX", None, true), None);
-    }
-
-    #[test]
-    fn a_project_or_an_environment_names_its_own_ladder() {
-        assert_eq!(ladder_key(&["work"]), "UNI_LOOP_LADDER_WORK");
-        assert_eq!(
-            ladder_key(&["work", "pdfguru"]),
-            "UNI_LOOP_LADDER_WORK_PDFGURU"
-        );
-        assert_eq!(ladder_key(&["my pets"]), "UNI_LOOP_LADDER_MY_PETS");
-    }
-
-    #[test]
-    fn a_nearly_full_window_counts_as_spent() {
-        // Default ceiling is 80%.
-        assert!(context_is_spent(160_000, 200_000));
-        assert!(!context_is_spent(159_000, 200_000));
-        assert!(
-            !context_is_spent(100, 0),
-            "an unknown window is not a reason to move"
-        );
     }
 
     fn run(start: i64, end: i64) -> AgentRun {

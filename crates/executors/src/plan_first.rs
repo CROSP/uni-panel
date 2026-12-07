@@ -30,13 +30,6 @@ pub fn is_plan_variant(variant: Option<&str>) -> bool {
     variant.is_some_and(|variant| variant.eq_ignore_ascii_case(&plan_variant()))
 }
 
-pub fn enabled() -> bool {
-    !matches!(
-        setting("UNI_PLAN_FIRST").as_deref(),
-        Some("0" | "off" | "false" | "no")
-    )
-}
-
 /// A task the human already knows how to do, which a planning round would only tax.
 pub fn is_quick_fix(prompt: &str) -> bool {
     let marker =
@@ -91,6 +84,7 @@ pub fn opening_action(
     executor_config: &ExecutorConfig,
     working_dir: Option<String>,
     cleanup_action: Option<ExecutorAction>,
+    plan_first: bool,
 ) -> ExecutorAction {
     let build = |prompt: String| {
         ExecutorAction::new(
@@ -106,7 +100,7 @@ pub fn opening_action(
     if is_quick_fix(&prompt) {
         return build(without_marker(&prompt));
     }
-    if !enabled() || is_plan_variant(executor_config.variant.as_deref()) {
+    if !plan_first || is_plan_variant(executor_config.variant.as_deref()) {
         return build(prompt);
     }
     if !has_plan_variant(executor_config) {

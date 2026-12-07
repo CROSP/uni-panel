@@ -19,6 +19,7 @@ use db::{
         },
         execution_process_repo_state::ExecutionProcessRepoState,
         repo::Repo,
+        scope_config::ScopeConfig,
         scratch::{DraftFollowUpData, Scratch, ScratchType},
         session::{Session, SessionError},
         workspace::Workspace,
@@ -37,6 +38,7 @@ use executors::{
     logs::{NormalizedEntryType, utils::patch::extract_normalized_entry_from_patch},
     loop_mode::{self, LoopMode, LoopOutcome},
     plan_first,
+    policy::Policy,
 };
 use futures::{FutureExt, TryStreamExt, stream::select};
 use git::GitService;
@@ -1183,12 +1185,16 @@ impl LocalContainerService {
                     }
                     _ => None,
                 });
+        let repos =
+            WorkspaceRepo::find_repos_for_workspace(&self.db.pool, ctx.workspace.id).await?;
+        let policy = self.policy_for(ctx).await?;
+
         let mode = LoopMode::from_variant(
             opening_variant
                 .as_deref()
                 .or(executor_config.variant.as_deref()),
         )
-        .or_env_default();
+        .or(policy.loop_mode);
         if !mode.is_enabled() {
             return Ok(LoopOutcome::NotLooping);
         }
@@ -1208,8 +1214,7 @@ impl LocalContainerService {
             })
             .collect();
 
-        let limits = loop_mode::LoopLimits::from_env();
-        if let Some(stop) = limits.exceeded_by(&runs, Utc::now()) {
+        if let Some(stop) = policy.limits().exceeded_by(&runs, Utc::now()) {
             tracing::info!("Loop for session {} {}", ctx.session.id, stop);
             return Ok(LoopOutcome::Stopped { iterations, stop });
         }
@@ -1234,16 +1239,11 @@ impl LocalContainerService {
         let spent = matches!(ctx.execution_process.status, ExecutionProcessStatus::Failed)
             || self
                 .last_context_usage(&ctx.execution_process.id)
-                .is_some_and(|(used, window)| loop_mode::context_is_spent(used, window));
-        let repos =
-            WorkspaceRepo::find_repos_for_workspace(&self.db.pool, ctx.workspace.id).await?;
-        let (environment, project) = repos
-            .first()
-            .map(|repo| Workspace::repo_env_project(&repo.display_name))
-            .unwrap_or((None, None));
+                .is_some_and(|(used, window)| policy.context_is_spent(used, window));
 
         let mut next_config = executor_config.clone();
-        let switched = loop_mode::LoopLadder::for_scope(environment.as_deref(), project.as_deref())
+        let switched = policy
+            .ladder()
             .next(
                 &executor_config.executor.to_string(),
                 executor_config.variant.as_deref(),
@@ -1306,7 +1306,7 @@ impl LocalContainerService {
             "Started {:?} loop iteration {}/{} on {}/{} for session {}",
             mode,
             iterations + 1,
-            limits.iterations,
+            policy.max_iterations,
             next_config.executor,
             next_config.variant.as_deref().unwrap_or("DEFAULT"),
             ctx.session.id
@@ -1331,6 +1331,18 @@ impl LocalContainerService {
         Ok(LoopOutcome::Running)
     }
 
+    /// The settings a task runs under: the ones its repository's environment and project
+    /// agreed on, falling back to the global scope and then the process environment.
+    async fn policy_for(&self, ctx: &ExecutionContext) -> Result<Policy, ContainerError> {
+        let repos =
+            WorkspaceRepo::find_repos_for_workspace(&self.db.pool, ctx.workspace.id).await?;
+        let (environment, project) = repos
+            .first()
+            .map(|repo| Workspace::repo_env_project(&repo.display_name))
+            .unwrap_or((None, None));
+        Ok(ScopeConfig::resolve(&self.db.pool, environment.as_deref(), project.as_deref()).await?)
+    }
+
     /// Iterations run so far, when this session has actually been looping. One run is a
     /// plain task that happened to commit nothing, which is not a loop ending.
     async fn loop_iterations(&self, ctx: &ExecutionContext) -> Option<u32> {
@@ -1340,7 +1352,7 @@ impl LocalContainerService {
             _ => return None,
         };
         if !LoopMode::from_variant(executor_config.variant.as_deref())
-            .or_env_default()
+            .or(self.policy_for(ctx).await.ok()?.loop_mode)
             .is_enabled()
         {
             return None;

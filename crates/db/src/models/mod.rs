@@ -8,6 +8,7 @@ pub mod project;
 pub mod pull_request;
 pub mod repo;
 pub mod requests;
+pub mod scope_config;
 pub mod scratch;
 pub mod session;
 pub mod tag;

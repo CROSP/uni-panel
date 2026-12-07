@@ -5,7 +5,13 @@ import { useWorkspaceContext } from '@/shared/hooks/useWorkspaceContext';
 import { useQuery } from '@tanstack/react-query';
 import { useScratch } from '@/shared/hooks/useScratch';
 import { repoApi } from '@/shared/lib/api';
-import type { WorkspacesSidebarEnvironment } from '@vibe/ui/components/WorkspacesSidebar';
+import type {
+  WorkspacesSidebarEnvironment,
+  WorkspacesSidebarScopeSummary,
+} from '@vibe/ui/components/WorkspacesSidebar';
+import { useScopes } from '@/shared/hooks/useScopes';
+import { ScopeSettingsDialog } from '@/pages/scopes/ScopeSettingsDialog';
+import { ScopeSetupDialog } from '@/pages/scopes/ScopeSetupDialog';
 import { ScratchType, type DraftWorkspaceData } from 'shared/types';
 import { splitMessageToTitleDescription } from '@/shared/lib/string';
 import { cn } from '@/shared/lib/utils';
@@ -62,6 +68,14 @@ const PAGE_SIZE = 50;
 const NO_PROJECT_ID = '__no_project__';
 
 const UNFILED = 'unfiled';
+
+/// `CLAUDE_CODE` is the executor's name; `claude` is what fits in a sidebar row.
+function shortAgent(executor: string): string {
+  return executor
+    .toLowerCase()
+    .replace(/_code$/, '')
+    .replace(/_/g, ' ');
+}
 
 function matchesGroup(selected: string[], group?: string): boolean {
   if (selected.length === 0) {
@@ -592,6 +606,70 @@ export function WorkspacesSidebarContainer({
     ]
   );
 
+  const {
+    scopes,
+    repos: scopeRepos,
+    agents,
+    saveConfig,
+    assignRepo,
+  } = useScopes();
+
+  // A level's badge answers "which agent runs here", and says whether that was decided
+  // here or inherited, so the tree shows where a setting actually lives.
+  const scopeSummaries = useMemo<
+    Record<string, WorkspacesSidebarScopeSummary>
+  >(() => {
+    const entries = scopes
+      .filter((scope) => scope.kind !== 'global')
+      .map((scope) => {
+        const [first, ...rest] = scope.resolved.ladder;
+        const label = first
+          ? `${shortAgent(first.executor)}${rest.length ? ` +${rest.length}` : ''}`
+          : '';
+        return [scope.scope, { label, own: scope.config !== null }] as const;
+      })
+      .filter(([, summary]) => summary.label.length > 0);
+    return Object.fromEntries(entries);
+  }, [scopes]);
+
+  const openScopeSettings = useCallback(
+    (key: string) => {
+      const scope = scopes.find((row) => row.scope === key);
+      if (!scope) return;
+      // What this level would run under with nothing of its own set.
+      const parentKey = key.includes('/') ? key.split('/')[0] : '';
+      const parent =
+        key === '' ? null : scopes.find((row) => row.scope === parentKey);
+      void ScopeSettingsDialog.show({
+        scope,
+        inherited: parent?.resolved ?? scope.resolved,
+        agents,
+        onSave: async (target, config) => {
+          await saveConfig({ scope: target, config });
+        },
+      });
+    },
+    [scopes, agents, saveConfig]
+  );
+
+  const handleConfigureScope = useCallback(
+    (environment: string, project: string | null) =>
+      openScopeSettings(
+        [environment, project].filter(Boolean).join('/').toLowerCase()
+      ),
+    [openScopeSettings]
+  );
+
+  const handleOpenScopeSetup = useCallback(() => {
+    void ScopeSetupDialog.show({
+      repos: scopeRepos,
+      onAssign: async (payload) => {
+        await assignRepo(payload);
+      },
+      onConfigureGlobal: () => openScopeSettings(''),
+    });
+  }, [scopeRepos, assignRepo, openScopeSettings]);
+
   // Starting a task from a project means the repositories are already chosen.
   const handleCreateInProject = useCallback(
     (repoIds: string[]) => {
@@ -734,6 +812,9 @@ export function WorkspacesSidebarContainer({
       layoutMode={layoutMode}
       projectTree={projectTree}
       onCreateInProject={handleCreateInProject}
+      scopeSummaries={scopeSummaries}
+      onConfigureScope={handleConfigureScope}
+      onOpenScopeSetup={handleOpenScopeSetup}
       onToggleLayoutMode={toggleLayoutMode}
       onLoadMore={handleLoadMore}
       hasMoreWorkspaces={hasMoreWorkspaces && !isSearching}

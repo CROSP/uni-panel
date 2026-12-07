@@ -4,6 +4,42 @@
 
 // If you are an AI, and you absolutely have to edit this file, please confirm with the user first.
 
+export type LoopMode = "off" | "follow_up" | "ralph";
+
+export type LoopRung = { executor: string, variant: string, };
+
+export type Policy = { ladder: Array<LoopRung>, loop_mode: LoopMode, plan_first: boolean, max_iterations: number, max_minutes: number, gap_minutes: number, max_retries: number, context_percent: number, };
+
+export type PolicyOverride = { ladder: Array<LoopRung> | null, loop_mode: LoopMode | null, plan_first: boolean | null, max_iterations: number | null, max_minutes: number | null, gap_minutes: number | null, max_retries: number | null, context_percent: number | null, };
+
+export type ScopeKind = "global" | "environment" | "project";
+
+export type ScopeRow = { scope: string, kind: ScopeKind, environment: string | null, project: string | null, repo_ids: Array<string>, 
+/**
+ * What this level decides for itself. Absent means it defers to the level above.
+ */
+config: PolicyOverride | null, 
+/**
+ * What a task here actually runs under, once the levels above are applied.
+ */
+resolved: Policy, 
+/**
+ * Configured, but no repository carries this label any more.
+ */
+orphaned: boolean, };
+
+export type ScopeRepo = { id: string, name: string, display_name: string, environment: string | null, project: string | null, };
+
+export type AgentOption = { executor: string, variants: Array<string>, };
+
+export type ScopesView = { scopes: Array<ScopeRow>, repos: Array<ScopeRepo>, agents: Array<AgentOption>, };
+
+export type SaveScopeConfig = { scope: string, config: PolicyOverride, };
+
+export type DeleteScopeConfig = { scope: string, };
+
+export type AssignRepoScope = { repo_id: string, environment: string | null, project: string | null, };
+
 export type Repo = { id: string, path: string, name: string, display_name: string, setup_script: string | null, cleanup_script: string | null, archive_script: string | null, copy_files: string | null, parallel_setup_script: boolean, dev_server_script: string | null, default_target_branch: string | null, default_working_dir: string | null, created_at: Date, updated_at: Date, };
 
 export type Project = { id: string, name: string, default_agent_working_dir: string | null, remote_project_id: string | null, created_at: Date, updated_at: Date, };

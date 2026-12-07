@@ -1,0 +1,12 @@
+{
+  "db_name": "SQLite",
+  "query": "INSERT INTO scope_configs (scope, settings) VALUES ($1, $2)\n               ON CONFLICT(scope) DO UPDATE\n               SET settings = excluded.settings, updated_at = CURRENT_TIMESTAMP",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Right": 2
+    },
+    "nullable": []
+  },
+  "hash": "df66d52cb451be60b9bb95b346ec33e0c93c876a9981177b586acfc2e4e00870"
+}

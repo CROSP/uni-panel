@@ -6,6 +6,7 @@ import {
   ArchiveIcon,
   StackIcon,
   SpinnerIcon,
+  GearSixIcon,
 } from '@phosphor-icons/react';
 import { useTranslation } from 'react-i18next';
 import { cn } from '../lib/cn';
@@ -48,6 +49,13 @@ export interface WorkspacesSidebarEnvironment {
   projects: WorkspacesSidebarProject[];
 }
 
+/// What a level runs under, so the tree answers "which agent works here" without opening it.
+export interface WorkspacesSidebarScopeSummary {
+  label: string;
+  /// Decided here rather than inherited from the level above.
+  own: boolean;
+}
+
 export interface WorkspacesSidebarPersistKeys {
   raisedHand: string;
   notRunning: string;
@@ -85,6 +93,10 @@ export interface WorkspacesSidebarProps {
   /// Every environment and project that has a repository, whether or not it has tasks yet.
   projectTree?: WorkspacesSidebarEnvironment[];
   onCreateInProject?: (repoIds: string[]) => void;
+  /** Keyed by lowercased `environment` and `environment/project` */
+  scopeSummaries?: Record<string, WorkspacesSidebarScopeSummary>;
+  onConfigureScope?: (environment: string, project: string | null) => void;
+  onOpenScopeSetup?: () => void;
   /** Handler for toggling layout mode */
   onToggleLayoutMode?: () => void;
   /** Handler to load more workspaces on scroll */
@@ -200,6 +212,9 @@ export function WorkspacesSidebar({
   layoutMode = 'flat',
   projectTree = [],
   onCreateInProject,
+  scopeSummaries = {},
+  onConfigureScope,
+  onOpenScopeSetup,
   onToggleLayoutMode,
   onLoadMore,
   hasMoreWorkspaces = false,
@@ -251,6 +266,9 @@ export function WorkspacesSidebar({
     }, [workspaces]);
 
   const headerActions: SectionAction[] = [
+    ...(onOpenScopeSetup
+      ? [{ icon: GearSixIcon, onClick: () => onOpenScopeSetup() }]
+      : []),
     {
       icon: StackIcon,
       onClick: () => onToggleLayoutMode?.(),
@@ -261,6 +279,24 @@ export function WorkspacesSidebar({
       onClick: () => onAddWorkspace?.(),
     },
   ];
+
+  const scopeBadge = (environment: string, project: string | null) => {
+    const summary =
+      scopeSummaries[
+        (project ? `${environment}/${project}` : environment).toLowerCase()
+      ];
+    if (!summary) return null;
+    return (
+      <span
+        className={cn('text-xs', summary.own ? 'text-brand' : 'text-low')}
+        title={
+          summary.own ? 'Set here' : 'Inherited from the level above'
+        }
+      >
+        {summary.label}
+      </span>
+    );
+  };
 
   return (
     <div className="w-full h-full bg-secondary flex flex-col">
@@ -397,6 +433,17 @@ export function WorkspacesSidebar({
                   title={environment}
                   persistKey={`workspaces-env-${environment}`}
                   defaultExpanded={true}
+                  headerExtra={scopeBadge(environment, null)}
+                  actions={
+                    onConfigureScope
+                      ? [
+                          {
+                            icon: GearSixIcon,
+                            onClick: () => onConfigureScope(environment, null),
+                          },
+                        ]
+                      : []
+                  }
                 >
                   <div className="flex flex-col gap-half py-half pl-base">
                     {projects.map(({ project, repoIds, items }) => (
@@ -407,16 +454,26 @@ export function WorkspacesSidebar({
                         }
                         persistKey={`workspaces-project-${environment}-${project}`}
                         defaultExpanded={items.length > 0}
-                        actions={
-                          onCreateInProject
+                        headerExtra={scopeBadge(environment, project)}
+                        actions={[
+                          ...(onConfigureScope
+                            ? [
+                                {
+                                  icon: GearSixIcon,
+                                  onClick: () =>
+                                    onConfigureScope(environment, project),
+                                },
+                              ]
+                            : []),
+                          ...(onCreateInProject
                             ? [
                                 {
                                   icon: PlusIcon,
                                   onClick: () => onCreateInProject(repoIds),
                                 },
                               ]
-                            : []
-                        }
+                            : []),
+                        ]}
                       >
                         <div className="flex flex-col gap-base py-half">
                           {items.length === 0 ? (

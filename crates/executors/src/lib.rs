@@ -9,5 +9,6 @@ pub mod loop_mode;
 pub mod mcp_config;
 pub mod model_selector;
 pub mod plan_first;
+pub mod policy;
 pub mod profile;
 pub mod stdout_dup;

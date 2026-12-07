@@ -18,6 +18,7 @@ use db::{
             CreateExecutionProcessRepoState, ExecutionProcessRepoState,
         },
         repo::Repo,
+        scope_config::ScopeConfig,
         session::{CreateSession, Session, SessionError},
         workspace::{Workspace, WorkspaceError},
         workspace_repo::WorkspaceRepo,
@@ -1143,8 +1144,21 @@ pub trait ContainerService {
             .filter(|dir| !dir.is_empty())
             .cloned();
 
-        let coding_action =
-            plan_first::opening_action(prompt, &executor_config, working_dir, cleanup_action);
+        let (environment, project) = repos
+            .first()
+            .map(|repo| Workspace::repo_env_project(&repo.display_name))
+            .unwrap_or((None, None));
+        let policy =
+            ScopeConfig::resolve(&self.db().pool, environment.as_deref(), project.as_deref())
+                .await?;
+
+        let coding_action = plan_first::opening_action(
+            prompt,
+            &executor_config,
+            working_dir,
+            cleanup_action,
+            policy.plan_first,
+        );
 
         let execution_process = if all_parallel {
             // All parallel: start each setup independently, then start coding agent
