@@ -35,7 +35,7 @@ async fn get_workspace_plan(
     };
 
     let root = PathBuf::from(container_ref);
-    let Some(path) = find_plan(&root, &plan_first::plan_file()) else {
+    let Some(path) = find_plan(&root, &plan_first::plan_file()).await else {
         return Ok(ResponseJson(ApiResponse::success(None)));
     };
 
@@ -57,17 +57,26 @@ async fn get_workspace_plan(
 
 /// A workspace holds one directory per repository, so the plan is either at its root or one
 /// level down. Deeper than that is somebody's own file, not the plan this panel wrote.
-fn find_plan(root: &Path, file_name: &str) -> Option<PathBuf> {
+async fn find_plan(root: &Path, file_name: &str) -> Option<PathBuf> {
     let at_root = root.join(file_name);
-    if at_root.is_file() {
+    if tokio::fs::metadata(&at_root)
+        .await
+        .is_ok_and(|m| m.is_file())
+    {
         return Some(at_root);
     }
-    std::fs::read_dir(root)
-        .ok()?
-        .filter_map(Result::ok)
-        .filter(|entry| entry.path().is_dir())
-        .map(|entry| entry.path().join(file_name))
-        .find(|candidate| candidate.is_file())
+
+    let mut entries = tokio::fs::read_dir(root).await.ok()?;
+    while let Ok(Some(entry)) = entries.next_entry().await {
+        let candidate = entry.path().join(file_name);
+        if tokio::fs::metadata(&candidate)
+            .await
+            .is_ok_and(|m| m.is_file())
+        {
+            return Some(candidate);
+        }
+    }
+    None
 }
 
 fn parse_steps(contents: &str) -> Vec<PlanStep> {
